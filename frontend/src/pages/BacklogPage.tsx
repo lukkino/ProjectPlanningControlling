@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Fragment,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -44,6 +45,7 @@ import {
 } from '../lib/scheduling'
 import { useProjectContext } from './useProjectContext'
 import { DateInput } from '../components/DateInput'
+import { scopeFlagsByKey, scopeGroupsByKey } from '../lib/scopeDiff'
 
 // Ordinamento esplicito (facoltativo) per stato, dall'alto verso il basso:
 // Done, In Progress, To Do. Alternativo al drag&drop manuale (che si basa
@@ -98,6 +100,7 @@ const DEFAULT_COLUMN_WIDTH: Record<string, number> = {
   jira_key: 90,
   summary: 220,
   parent: 110,
+  summary_group: 160,
   issue_type: 70,
   in_scope: 60,
   included_in_codefreeze: 80,
@@ -537,6 +540,31 @@ export function BacklogPage() {
       if (queryClient.isMutating({ mutationKey: ganttMutationKey }) === 1) invalidate()
     },
   })
+  // Voci segnate nello Scope della Dashboard (★ Mandatorio / Tentative), per
+  // chiave Jira: il Gantt le mostra accanto alla chiave. Un PBI non citato
+  // prende il segno del padre citato (come nella verifica scope/backlog).
+  const scopeFlags = useMemo(() => scopeFlagsByKey(project.scope), [project.scope])
+  const scopeFlagOf = (item: BacklogItem) =>
+    scopeFlags.get(item.jira_key.toUpperCase()) ??
+    (item.parent_key ? scopeFlags.get(item.parent_key.toUpperCase()) : undefined) ??
+    null
+  // Gruppi (argomenti) per i task di summary del Gantt: quello scelto a mano
+  // nella colonna Gruppo, altrimenti quello dello Scope della Dashboard (la
+  // voce padre che cita il PBI, o il suo padre Jira).
+  const scopeGroups = useMemo(() => scopeGroupsByKey(project.scope), [project.scope])
+  const scopeGroupOf = (item: BacklogItem) =>
+    scopeGroups.get(item.jira_key.toUpperCase()) ??
+    (item.parent_key ? scopeGroups.get(item.parent_key.toUpperCase()) : undefined) ??
+    null
+  const groupOf = (item: BacklogItem) =>
+    item.summary_group
+      ? { name: item.summary_group, manual: true }
+      : scopeGroupOf(item)
+        ? { name: scopeGroupOf(item)!, manual: false }
+        : null
+  const groupNames = [
+    ...new Set([...scopeGroups.values(), ...(items ?? []).map((i) => i.summary_group).filter((g): g is string => !!g)]),
+  ].sort((a, b) => a.localeCompare(b))
   // Milestone non collegata a una fase e chiusa: nel Gantt sta sulla data
   // effettiva (chiusura su Jira); prima su quella pianificata. Quelle
   // collegate hanno gia' la data giusta dal backend.
@@ -685,6 +713,32 @@ export function BacklogPage() {
         ) : (
           <span className="muted">—</span>
         ),
+    },
+    {
+      key: 'summary_group',
+      label: 'Gruppo',
+      className: 'editable-cell',
+      // Argomento del PBI, per i task di summary del Gantt: vuoto = quello
+      // dello Scope della Dashboard (mostrato in grigio come suggerimento).
+      render: (item) => (
+        <input
+          key={item.summary_group ?? ''}
+          list="backlog-group-names"
+          defaultValue={item.summary_group ?? ''}
+          placeholder={scopeGroupOf(item) ?? ''}
+          title={
+            item.summary_group
+              ? `Gruppo scelto a mano${scopeGroupOf(item) ? ` (nello Scope: ${scopeGroupOf(item)})` : ''}: svuota per tornare a quello dello Scope`
+              : scopeGroupOf(item)
+                ? `Gruppo dallo Scope della Dashboard: ${scopeGroupOf(item)}. Scrivi un altro nome per cambiarlo`
+                : 'Nessun gruppo: scrivi un nome (nuovo o esistente) per raggrupparlo nel Gantt'
+          }
+          onBlur={(e) => {
+            const value = e.target.value.trim() || null
+            if (value !== item.summary_group) update.mutate({ id: item.id, data: { summary_group: value } })
+          }}
+        />
+      ),
     },
     { key: 'issue_type', label: 'Tipo', render: (item) => item.issue_type ?? '—' },
     {
@@ -1530,6 +1584,31 @@ export function BacklogPage() {
       .map(({ item, priority_order }) => ({ id: item.id, priority_order }))
   }
 
+  // Gruppo del Gantt trascinato su un altro: i suoi PBI (tutti, anche quelli
+  // nascosti dai filtri) si spostano in blocco subito dopo l'ultimo PBI del
+  // gruppo di destinazione se scende, subito prima del primo se sale. Gli
+  // altri item restano nel loro ordine.
+  const moveGroup = (movedIds: number[], targetIds: number[]) => {
+    const all = items ?? []
+    // Dal Gantt arrivano i PBI visibili: si estende a tutti quelli del gruppo.
+    const sameGroup = (ids: number[]) => {
+      const name = groupOf(all.find((i) => i.id === ids[0])!)?.name
+      return new Set(name ? all.filter((i) => groupOf(i)?.name === name).map((i) => i.id) : ids)
+    }
+    const moved = sameGroup(movedIds)
+    const target = sameGroup(targetIds)
+    const firstMoved = all.findIndex((i) => moved.has(i.id))
+    const firstTarget = all.findIndex((i) => target.has(i.id))
+    if (firstMoved < 0 || firstTarget < 0) return
+    const rest = all.filter((i) => !moved.has(i.id))
+    const block = all.filter((i) => moved.has(i.id))
+    const at =
+      firstMoved < firstTarget
+        ? rest.reduce((last, i, index) => (target.has(i.id) ? index : last), -1) + 1
+        : rest.findIndex((i) => target.has(i.id))
+    bulkUpdate.mutate(reorderUpdates([...rest.slice(0, at), ...block, ...rest.slice(at)]))
+  }
+
   const runBulk = (updates: BacklogPatch[]) => {
     setBulkMenuOpen(false)
     bulkUpdate.mutate(updates)
@@ -1975,6 +2054,13 @@ export function BacklogPage() {
         </div>
       )}
 
+      {/* Nomi proposti nella colonna Gruppo: quelli dello Scope e quelli gia' scritti a mano. */}
+      <datalist id="backlog-group-names">
+        {groupNames.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+
       {view === 'gantt' && (
         <BacklogGanttChart
           items={
@@ -2001,6 +2087,9 @@ export function BacklogPage() {
           }
           milestoneBaseline={phaseBaselineOf}
           onRowMove={moveItem}
+          scopeFlag={scopeFlagOf}
+          groupOf={groupOf}
+          onGroupMove={moveGroup}
         />
       )}
       {view === 'gantt' && applyGanttChange.isError && (

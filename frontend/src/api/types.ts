@@ -295,6 +295,8 @@ export type BacklogItem = {
   refinement_date: string | null
   ta_date: string | null
   notes: string | null
+  // Gruppo scelto a mano (null = quello dello Scope, vedi lib/scopeDiff scopeGroupsByKey).
+  summary_group: string | null
   progetto_id: number | null
   // Chiavi Jira dei predecessori, separate da virgola (vedi lib/scheduling.ts).
   predecessors: string | null

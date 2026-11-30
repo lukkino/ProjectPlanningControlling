@@ -1738,3 +1738,31 @@ ul.changelog-body { padding-left: 20px; }
 .snapshot-total td { font-weight: 700; border-top: 2px solid var(--border); background: var(--bg); }
 /* Dashboard generale: esportazione della presentazione Project Review TTP. */
 .ttp-review { display: flex; flex-direction: column; align-items: flex-end; max-width: 520px; text-align: right; }
+/* Gantt: PBI citati da una voce segnata nello Scope della Dashboard, con gli
+   stessi colori dei segni dello Scope. */
+.gantt-scope-flag { display: inline-block; margin-left: 4px; padding: 0 4px; border-radius: 6px; font-size: 11px; font-weight: 700; line-height: 15px; }
+.gantt-scope-mandatory { background: #fde8e8; color: var(--danger); }
+.gantt-scope-tentative { background: #fff2df; color: var(--warning); }
+/* Gantt: task di summary (gruppi di PBI per argomento, dallo Scope o dalla
+   colonna Gruppo del Backlog) e PBI rientrati sotto il loro gruppo. */
+.gantt-summary-label { cursor: pointer; background: #eef0f3; gap: 4px; font-weight: 700; overflow: hidden; }
+.gantt-summary-label:hover { background: #e3e6eb; }
+.gantt-summary-caret { flex-shrink: 0; width: 12px; color: var(--text-muted); }
+.gantt-summary-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gantt-in-group { border-left: 3px solid #3d4450; padding-left: 12px; }
+.gantt-summary-row { cursor: pointer; background: rgba(238, 240, 243, 0.6); }
+.gantt-summary-bar { position: absolute; top: 21px; height: 7px; border-radius: 1px; }
+.gantt-summary-bar::before,
+.gantt-summary-bar::after { content: ''; position: absolute; top: 7px; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid #3d4450; }
+.gantt-summary-bar::before { left: 0; }
+.gantt-summary-bar::after { right: 0; }
+.gantt-summary-text { position: absolute; top: 3px; font-size: 12px; font-weight: 700; white-space: nowrap; color: var(--text); }
+/* Gantt: linguetta che allarga la colonna delle chiavi mostrando il summary
+   intero dei PBI (fino a 3 righe) e il nome intero dei gruppi. */
+.gantt-labels-spacer { position: relative; }
+.gantt-labels-tab { position: absolute; right: 4px; bottom: 4px; padding: 1px 8px; font-size: 11px; font-weight: 600; color: var(--text-muted); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.gantt-labels-tab:hover, .gantt-labels-tab[aria-pressed='true'] { color: var(--primary); border-color: var(--primary); }
+.gantt-label-key { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
+.gantt-labels-expanded .gantt-label-key { flex: 0 0 94px; }
+.gantt-label-summary { flex: 1; min-width: 0; margin-left: 8px; font-weight: 400; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.gantt-labels-expanded .gantt-summary-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.2; }

@@ -462,6 +462,7 @@ class BacklogItemBase(BaseModel):
     refinement_date: str | None = None
     ta_date: str | None = None
     notes: str | None = None
+    summary_group: str | None = None
     progetto_id: int | None = None
     predecessors: str | None = None
     milestone_phase_id: int | None = None
@@ -497,6 +498,7 @@ class BacklogItemUpdate(BaseModel):
     refinement_date: str | None = None
     ta_date: str | None = None
     notes: str | None = None
+    summary_group: str | None = None
     progetto_id: int | None = None
     predecessors: str | None = None
     milestone_phase_id: int | None = None

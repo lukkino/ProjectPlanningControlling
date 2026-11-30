@@ -90,3 +90,15 @@ export function countPlannedUnplannedDone(items: BacklogItem[], sinceDate: strin
   }
   return { planned: plannedKeys.length, unplanned: unplannedKeys.length, plannedKeys, unplannedKeys }
 }
+
+// Traditional Forecasting: la Fine agg. (expected_finish) piu' lontana tra i
+// PBI ancora da sviluppare (in scope, inclusi nel code freeze, non Done e non
+// gia' sviluppati). Mostrata nei box del Backlog e copiata nella simulazione
+// del Forecasting quando la si crea. item = il PBI che la determina; missing =
+// quanti PBI da sviluppare non hanno una Fine agg. (non contano).
+export function traditionalForecast(items: BacklogItem[]): { date: string | null; item: BacklogItem | null; missing: number } {
+  const open = items.filter((i) => countsForCodefreeze(i) && i.status !== 'Done' && !isDeveloped(i))
+  let item: BacklogItem | null = null
+  for (const i of open) if (i.expected_finish && (!item || i.expected_finish > item.expected_finish!)) item = i
+  return { date: item?.expected_finish ?? null, item, missing: open.filter((i) => !i.expected_finish).length }
+}

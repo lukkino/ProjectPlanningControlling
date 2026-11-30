@@ -976,6 +976,10 @@ class BacklogItem(Base):
     refinement_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
     ta_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Gruppo (argomento) scelto a mano nel Backlog: nel Gantt diventa un task
+    # di summary che contiene i PBI. Se vuoto vale il gruppo dello Scope
+    # schematico (la voce padre che cita il PBI), calcolato dal frontend.
+    summary_group: Mapped[str | None] = mapped_column(String(200), nullable=True)
     # Progetto su cui rendicontare le ore di questo item, scelto a mano tra
     # quelli collegati al Project (Increment) di questo item: serve quando un
     # Increment ha piu' progetti collegati e le ore vanno divise tra loro.

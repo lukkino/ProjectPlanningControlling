@@ -151,6 +151,9 @@ def _apply_update(item: models.BacklogItem, data: dict) -> None:
     for field in ("activity_phase", "closure_phase"):
         if data.get(field):
             data[field] = models.activity_phase_for(item.project.review_type, data[field])
+    # Gruppo a mano: vuoto = torna al gruppo dello Scope.
+    if "summary_group" in data:
+        data["summary_group"] = (data["summary_group"] or "").strip()[:200] or None
     for field, value in data.items():
         setattr(item, field, value)
     # Item arrivato dopo la baseline dell'increment: la prende la prima volta

@@ -122,10 +122,14 @@ const LIST_ITEM_TYPES = ['listItem', 'taskItem']
 // stesso: si mostra solo la chiave, il link resta. Vale incollando o
 // scrivendo un indirizzo e per i link gia' presenti, alla prima modifica; un
 // link con un testo scelto a mano non si tocca.
-const JIRA_BROWSE_RE = /^https?:\/\/[^/\s]+\/browse\/([A-Z][A-Z0-9_]*-\d+)\/?(?:[?#]\S*)?$/i
+// Forme dell'indirizzo: ".../browse/KEY" anche con un percorso prima
+// (".../jira/browse/KEY", come lo copia il nuovo Jira) e le board o le liste
+// con la issue aperta ("...?selectedIssue=KEY").
+const JIRA_BROWSE_RE = /^https?:\/\/[^/\s]+(?:\/[^\s?#]*)?\/browse\/([A-Z][A-Z0-9_]*-\d+)\/?(?:[?#]\S*)?$/i
+const JIRA_SELECTED_RE = /^https?:\/\/[^/\s]+\/\S*[?&]selectedIssue=([A-Z][A-Z0-9_]*-\d+)(?:[&#]\S*)?$/i
 
 export function jiraKeyOfLink(href: string, text: string): string | null {
-  const match = JIRA_BROWSE_RE.exec(href)
+  const match = JIRA_BROWSE_RE.exec(href) ?? JIRA_SELECTED_RE.exec(href)
   if (!match) return null
   const shown = text.trim().replace(/\/$/, '')
   const bare = href.replace(/\/$/, '')

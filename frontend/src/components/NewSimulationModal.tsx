@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
 import type { Project, Team } from '../api/types'
-import { countBacklogStats, countPlannedUnplannedDone, countsForCodefreeze, isDeveloped } from '../lib/backlogStats'
+import { countBacklogStats, countPlannedUnplannedDone, traditionalForecast } from '../lib/backlogStats'
 import {
   dateStrToEpochDays,
   epochDaysToDate,
@@ -117,12 +117,7 @@ export function NewSimulationModal({ project, onClose }: { project: Project; onC
     const source = doneJql.data?.[part].source
     return source === 'increment' ? "JQL dell'increment" : source === 'default' ? 'JQL predefinita' : 'label'
   }
-  const traditionalForecastIso = items
-    .filter((i) => countsForCodefreeze(i) && i.status !== 'Done' && !isDeveloped(i))
-    .reduce<string | null>(
-      (latest, i) => (i.expected_finish && (!latest || i.expected_finish > latest) ? i.expected_finish : latest),
-      null,
-    )
+  const traditionalForecastIso = traditionalForecast(items).date
 
   const today = toEpochDays(new Date(`${todayIso()}T00:00:00Z`))
   const history = useMemo(

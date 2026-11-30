@@ -36,6 +36,9 @@ const plannedFill = (color: string) => `color-mix(in srgb, ${color} 30%, white)`
 const inProgressFill = (color: string) => `linear-gradient(to right, ${color} 0%, ${color} 70%, transparent 100%)`
 
 const LABEL_COLUMN_WIDTH = 110
+// Colonna delle chiavi allargata con la linguetta: chiave piu' summary intero.
+const LABEL_COLUMN_EXPANDED_WIDTH = 420
+const LABELS_EXPANDED_STORAGE_KEY = 'gantt-labels-expanded-v1'
 // Barre di un giorno ancora visibili con lo zoom al minimo.
 const MIN_BAR_WIDTH = 3
 const ROW_HEIGHT = 60
@@ -330,6 +333,42 @@ type Props = {
   // Riga trascinata sulla colonna delle chiavi: l'item prende il posto di
   // quello di destinazione, come nella tabella (assente = ordine fisso).
   onRowMove?: (itemId: number, targetId: number) => void
+  // Segno della voce dello Scope (Dashboard) che cita il PBI: mandatorio o
+  // tentative, null se nessuno. Mostrato accanto alla chiave.
+  scopeFlag?: (item: BacklogItem) => 'mandatory' | 'tentative' | null
+  // Gruppo (argomento) del PBI: scelto a mano nel Backlog o dallo Scope
+  // della Dashboard. Con i gruppi attivi il Gantt mostra un task di summary
+  // per gruppo, con i suoi PBI sotto (richiudibile).
+  groupOf?: (item: BacklogItem) => { name: string; manual: boolean } | null
+  // Riga di summary trascinata su un'altra: tutti i PBI del gruppo (moved)
+  // si spostano subito prima o dopo quelli del gruppo di destinazione
+  // (target), nell'ordine del backlog (assente = gruppi non trascinabili).
+  onGroupMove?: (movedIds: number[], targetIds: number[]) => void
+}
+
+// Task di summary: un gruppo di PBI. beforeRow = riga (in items) prima della
+// quale sta la sua intestazione; members = tutti i suoi PBI, anche se chiuso.
+type GanttGroup = { name: string; manual: boolean; members: BacklogItem[]; beforeRow: number }
+const NO_GROUP = 'Senza gruppo'
+const SUMMARY_ROW_HEIGHT = 34
+const COLOR_SUMMARY = '#3d4450'
+const GROUPS_STORAGE_KEY = 'gantt-groups-on-v1'
+const COLLAPSED_STORAGE_KEY = 'gantt-groups-collapsed-v1'
+
+function readStored<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw == null ? fallback : (JSON.parse(raw) as T)
+  } catch {
+    return fallback
+  }
+}
+function writeStored(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // senza storage la scelta vale solo per questa visita
+  }
 }
 
 const NO_PHASES: { name: string; date: string | null; milestone?: boolean; milestoneDone?: boolean }[] = []
@@ -353,13 +392,88 @@ export function BacklogGanttChart({
   milestonePhase,
   milestoneBaseline,
   onRowMove,
+  scopeFlag,
+  groupOf,
+  onGroupMove,
 }: Props) {
   // Esporta PNG: l'immagine mostra solo il lavoro ancora da fare (gli item
   // visibili col filtro, senza i Done) e il calendario si stringe sulle loro
   // date, invece di partire dall'inizio dell'increment.
   const [exporting, setExporting] = useState(false)
   const notDone = (item: BacklogItem) => item.status !== 'Done'
-  const items = exporting && allItems.some(notDone) ? allItems.filter(notDone) : allItems
+  const baseItems = exporting && allItems.some(notDone) ? allItems.filter(notDone) : allItems
+
+  // Task di summary per gruppo: i gruppi nell'ordine del loro primo PBI (la
+  // priorita' del backlog), i PBI di ogni gruppo nel loro ordine, quelli
+  // senza gruppo in fondo. Un gruppo chiuso mostra solo la riga di summary.
+  const [groupsOn, setGroupsOnState] = useState<boolean>(() => readStored(GROUPS_STORAGE_KEY, true))
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(readStored<string[]>(COLLAPSED_STORAGE_KEY, [])))
+  const setGroupsOn = (value: boolean) => {
+    setGroupsOnState(value)
+    writeStored(GROUPS_STORAGE_KEY, value)
+  }
+  const toggleCollapsed = (name: string) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      writeStored(COLLAPSED_STORAGE_KEY, [...next])
+      return next
+    })
+  }
+  // Trascinamento delle righe di summary: gruppo trascinato e gruppo sotto il
+  // puntatore. "Senza gruppo" resta sempre in fondo, non si trascina.
+  // Linguetta della colonna delle chiavi: stretta (solo la chiave) o larga,
+  // con il summary intero dei PBI e il nome intero dei gruppi.
+  const [labelsExpanded, setLabelsExpandedState] = useState<boolean>(() =>
+    readStored(LABELS_EXPANDED_STORAGE_KEY, false),
+  )
+  const setLabelsExpanded = (value: boolean) => {
+    setLabelsExpandedState(value)
+    writeStored(LABELS_EXPANDED_STORAGE_KEY, value)
+  }
+  const labelWidth = labelsExpanded ? LABEL_COLUMN_EXPANDED_WIDTH : LABEL_COLUMN_WIDTH
+  const [groupDrag, setGroupDrag] = useState<string | null>(null)
+  const [groupDrop, setGroupDrop] = useState<string | null>(null)
+  const hasGroups = !!groupOf && baseItems.some((i) => groupOf(i))
+  const grouping = groupsOn && hasGroups
+  const groups: GanttGroup[] = []
+  let items = baseItems
+  if (grouping) {
+    const byName = new Map<string, GanttGroup>()
+    const ungrouped: GanttGroup = { name: NO_GROUP, manual: false, members: [], beforeRow: 0 }
+    for (const item of baseItems) {
+      const g = groupOf!(item)
+      if (!g) {
+        ungrouped.members.push(item)
+        continue
+      }
+      let group = byName.get(g.name)
+      if (!group) {
+        group = { name: g.name, manual: false, members: [], beforeRow: 0 }
+        byName.set(g.name, group)
+        groups.push(group)
+      }
+      group.manual ||= g.manual
+      group.members.push(item)
+    }
+    if (ungrouped.members.length) groups.push(ungrouped)
+    items = []
+    for (const group of groups) {
+      group.beforeRow = items.length
+      if (!collapsed.has(group.name)) items.push(...group.members)
+    }
+  }
+  const groupedIds = new Set(groups.filter((g) => g.name !== NO_GROUP).flatMap((g) => g.members.map((i) => i.id)))
+  // Intestazioni prima di ogni riga e quante ce ne sono fino a quella riga
+  // compresa (per la posizione verticale di frecce e barre).
+  const headersAt = new Map<number, GanttGroup[]>()
+  for (const group of groups) headersAt.set(group.beforeRow, [...(headersAt.get(group.beforeRow) ?? []), group])
+  const headersUpTo: number[] = []
+  for (let row = 0, count = 0; row <= items.length; row++) {
+    count += headersAt.get(row)?.length ?? 0
+    headersUpTo.push(count)
+  }
   // Tre elementi da tenere sincronizzati in orizzontale: il calendario in
   // alto, la barra "specchio" sopra la tabella e lo scroll vero (sulle
   // righe). Calendario e specchio stanno sopra le righe, fuori da
@@ -511,8 +625,8 @@ export function BacklogGanttChart({
   }
   const [criticalByAssignee, setCriticalByAssignee] = useState(true)
   const criticalPath = useMemo(
-    () => (showCritical ? computeCriticalPath(items, criticalByAssignee, daysOffSet(nonWorkingDays)) : null),
-    [showCritical, criticalByAssignee, items, nonWorkingDays],
+    () => (showCritical ? computeCriticalPath(baseItems, criticalByAssignee, daysOffSet(nonWorkingDays)) : null),
+    [showCritical, criticalByAssignee, baseItems, nonWorkingDays],
   )
   const isDimmed = (item: BacklogItem) => !!criticalPath && !criticalPath.critical.has(item.id)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -551,7 +665,7 @@ export function BacklogGanttChart({
   }
 
   const allDays: number[] = []
-  for (const item of items) {
+  for (const item of baseItems) {
     for (const field of [item.planned_start, item.expected_finish, item.actual_start, item.actual_finish]) {
       const day = dateStrToEpochDays(field)
       if (day !== null) allDays.push(day)
@@ -638,6 +752,12 @@ export function BacklogGanttChart({
     setDayWidth(clampDayWidth((wrap.clientWidth - 2) / (2 * STANDARD_ZOOM_DAYS + 1)))
     setFit(false)
     setZoomRequest((n) => n + 1)
+  }
+  // Centra la vista sulla linea di oggi senza cambiare lo zoom.
+  const centerOnToday = () => {
+    const wrap = wrapRef.current
+    if (!wrap) return
+    wrap.scrollTo({ left: (todayDay + 1 - minDay) * dayWidth - wrap.clientWidth / 2, behavior: 'smooth' })
   }
   useLayoutEffect(() => {
     const wrap = wrapRef.current
@@ -891,8 +1011,127 @@ export function BacklogGanttChart({
   // tra item entrambi visibili nel Gantt e con la barra pianificata.
   const rowByKey = new Map(items.map((item, row) => [item.jira_key.toUpperCase(), row]))
   // Le righe sotto la fascia della finestra di forecast sono piu' in basso.
-  const cutoffRow = forecastCutoffId == null ? -1 : items.findIndex((item) => item.id === forecastCutoffId)
-  const rowTop = (row: number) => row * ROW_HEIGHT + (cutoffRow >= 0 && row > cutoffRow ? CUTOFF_BAND_HEIGHT : 0)
+  // Con i gruppi l'ordine delle righe non e' piu' quello del forecast: la
+  // fascia di fine forecast non avrebbe senso e non si mostra.
+  const cutoffRow = forecastCutoffId == null || grouping ? -1 : items.findIndex((item) => item.id === forecastCutoffId)
+  const rowTop = (row: number) =>
+    row * ROW_HEIGHT +
+    headersUpTo[Math.min(row, items.length)] * SUMMARY_ROW_HEIGHT +
+    (cutoffRow >= 0 && row > cutoffRow ? CUTOFF_BAND_HEIGHT : 0)
+  // Righe dei task di summary prima della riga row (o in fondo, row =
+  // items.length): nella colonna delle chiavi e nel calendario.
+  const groupSpan = (group: GanttGroup) => {
+    let start: number | null = null
+    let end: number | null = null
+    for (const item of group.members) {
+      const first = dateStrToEpochDays(item.planned_start) ?? dateStrToEpochDays(item.actual_start)
+      const last = barEndDay(item)
+      if (first !== null && (start === null || first < start)) start = first
+      if (last !== null && (end === null || last > end)) end = last
+    }
+    return start !== null && end !== null && end >= start ? { start, end } : null
+  }
+  const groupTitle = (group: GanttGroup) => {
+    const span = groupSpan(group)
+    const done = group.members.filter((i) => i.status === 'Done').length
+    const source = group.name === NO_GROUP ? '' : group.manual ? ' · gruppo scelto nel Backlog' : ' · gruppo dallo Scope'
+    const dates = span ? ` · ${formatEpochDaysAsDate(span.start)} → ${formatEpochDaysAsDate(span.end)}` : ''
+    return `${group.name}: ${group.members.length} PBI, ${done} Done${dates}${source}`
+  }
+  const groupsMovable = !!onGroupMove && !exporting
+  const groupIndex = (name: string) => groups.findIndex((g) => g.name === name)
+  const endGroupDrag = () => {
+    setGroupDrag(null)
+    setGroupDrop(null)
+  }
+  const groupDragProps = (group: GanttGroup) =>
+    groupsMovable && group.name !== NO_GROUP
+      ? {
+          draggable: true,
+          onDragStart: (e: DragEvent<HTMLDivElement>) => {
+            setGroupDrag(group.name)
+            e.dataTransfer.setData('text/plain', group.name)
+            e.dataTransfer.effectAllowed = 'move'
+          },
+          onDragEnd: endGroupDrag,
+        }
+      : {}
+  const groupDropProps = (group: GanttGroup) =>
+    groupsMovable
+      ? {
+          onDragOver: (e: DragEvent<HTMLDivElement>) => {
+            if (groupDrag === null || group.name === NO_GROUP) return
+            e.preventDefault()
+            setGroupDrop(group.name)
+          },
+          onDrop: (e: DragEvent<HTMLDivElement>) => {
+            e.preventDefault()
+            const moved = groups[groupIndex(groupDrag ?? '')]
+            if (moved && moved.name !== group.name && group.name !== NO_GROUP)
+              onGroupMove!(
+                moved.members.map((i) => i.id),
+                group.members.map((i) => i.id),
+              )
+            endGroupDrag()
+          },
+        }
+      : {}
+  // Indicatore di dove finira' il gruppo: sotto la destinazione se scende,
+  // sopra se sale.
+  const groupDragStyle = (group: GanttGroup): CSSProperties | undefined => {
+    if (groupDrag === group.name) return { opacity: 0.4 }
+    if (groupDrag === null || groupDrop !== group.name) return undefined
+    const movingDown = groupIndex(groupDrag) < groupIndex(group.name)
+    return { boxShadow: `inset 0 ${movingDown ? -3 : 3}px 0 var(--primary)` }
+  }
+  const groupLabelRows = (row: number) =>
+    headersAt.get(row)?.map((group) => (
+      <div
+        key={`group:${group.name}`}
+        className="gantt-label-row gantt-summary-label"
+        style={{ height: SUMMARY_ROW_HEIGHT, ...groupDragStyle(group) }}
+        role="button"
+        aria-expanded={!collapsed.has(group.name)}
+        title={`${groupTitle(group)}. Clic per ${collapsed.has(group.name) ? 'aprire' : 'chiudere'} il gruppo${
+          groupsMovable && group.name !== NO_GROUP ? ', trascina per spostarlo prima o dopo un altro gruppo' : ''
+        }`}
+        onClick={() => toggleCollapsed(group.name)}
+        {...groupDragProps(group)}
+        {...groupDropProps(group)}
+      >
+        <span className="gantt-summary-caret">{collapsed.has(group.name) ? '▸' : '▾'}</span>
+        <span className="gantt-summary-name">{group.name}</span>
+      </div>
+    ))
+  const groupTimelineRows = (row: number) =>
+    headersAt.get(row)?.map((group) => {
+      const span = groupSpan(group)
+      const done = group.members.filter((i) => i.status === 'Done').length
+      const left = span ? dayToX(span.start) : 0
+      return (
+        <div
+          key={`group:${group.name}`}
+          className="gantt-timeline-row gantt-summary-row"
+          style={{ height: SUMMARY_ROW_HEIGHT, ...groupDragStyle(group) }}
+          title={groupTitle(group)}
+          onClick={() => toggleCollapsed(group.name)}
+          {...groupDropProps(group)}
+        >
+          {span && (
+            <div
+              className="gantt-summary-bar"
+              style={{ left, width: dayToX(span.end) + dayWidth - left, background: COLOR_SUMMARY }}
+            />
+          )}
+          <span className="gantt-summary-text" style={{ left }}>
+            {group.name}{' '}
+            <span className="muted">
+              · {done}/{group.members.length} Done
+            </span>
+          </span>
+        </div>
+      )
+    })
   const barCenterY = (row: number) => rowTop(row) + PLANNED_BAR_TOP + BAR_HEIGHT / 2
   const linkPath = (predecessorRow: number, successorRow: number) => {
     const predecessor = shownItems[predecessorRow]
@@ -1055,7 +1294,7 @@ export function BacklogGanttChart({
       // tutto il calendario e a 12px la legenda si perdeva.
       style={
         exporting
-          ? { width: LABEL_COLUMN_WIDTH + chartWidth + 2, background: 'var(--surface)', padding: EXPORT_PADDING }
+          ? { width: labelWidth + chartWidth + 2, background: 'var(--surface)', padding: EXPORT_PADDING }
           : undefined
       }
     >
@@ -1241,6 +1480,30 @@ export function BacklogGanttChart({
               Mostra baseline
             </button>
           )}
+          {hasGroups && (
+            <button
+              className={groupsOn ? 'btn btn-primary' : 'btn'}
+              onClick={() => setGroupsOn(!groupsOn)}
+              title="Raggruppa i PBI per argomento in task di summary: il gruppo scelto nella colonna Gruppo del Backlog, altrimenti quello dello Scope della Dashboard. Clic sulla riga di un gruppo per chiuderlo o aprirlo"
+              aria-pressed={groupsOn}
+            >
+              Gruppi
+            </button>
+          )}
+          {grouping && (
+            <button
+              className="btn"
+              onClick={() => {
+                const allClosed = groups.every((g) => collapsed.has(g.name))
+                const next = allClosed ? new Set<string>() : new Set(groups.map((g) => g.name))
+                setCollapsed(next)
+                writeStored(COLLAPSED_STORAGE_KEY, [...next])
+              }}
+              title="Chiudi o apri tutti i gruppi"
+            >
+              {groups.every((g) => collapsed.has(g.name)) ? 'Apri gruppi' : 'Chiudi gruppi'}
+            </button>
+          )}
           <button
             className={showCritical ? 'btn btn-primary' : 'btn'}
             onClick={() => setShowCritical((v) => !v)}
@@ -1283,6 +1546,9 @@ export function BacklogGanttChart({
             >
               +
             </button>
+            <button className="btn" onClick={centerOnToday} title="Centra la vista sulla linea di oggi, senza cambiare lo zoom">
+              ⌖ Today
+            </button>
             <button className="btn" onClick={zoomAroundToday} title="Zoom standard: 2 settimane prima e dopo oggi, con oggi al centro">
               Oggi ±2 settimane
             </button>
@@ -1304,7 +1570,22 @@ export function BacklogGanttChart({
           overflow hidden). */}
       <div className="gantt-sticky-header" style={exporting ? { position: 'static' } : undefined}>
         <div style={{ display: 'flex' }}>
-          <div style={{ width: LABEL_COLUMN_WIDTH, flexShrink: 0 }} />
+          <div className="gantt-labels-spacer" style={{ width: labelWidth, flexShrink: 0 }}>
+            {/* Linguetta: allarga o stringe la colonna delle chiavi. */}
+            <button
+              type="button"
+              className="gantt-labels-tab gantt-no-export"
+              onClick={() => setLabelsExpanded(!labelsExpanded)}
+              aria-pressed={labelsExpanded}
+              title={
+                labelsExpanded
+                  ? 'Stringi la colonna: solo la chiave del PBI'
+                  : 'Allarga la colonna: chiave e summary interi dei PBI e dei gruppi'
+              }
+            >
+              {labelsExpanded ? '« Summary' : 'Summary »'}
+            </button>
+          </div>
           <div ref={headerScrollRef} style={{ flex: 1, minWidth: 0, overflow: exporting ? 'visible' : 'hidden' }}>
             <div
               className={dragClassName}
@@ -1496,7 +1777,7 @@ export function BacklogGanttChart({
         {/* Spacer della stessa larghezza della colonna ID, cosi' la barra
             "specchio" sotto si allinea esattamente sopra la timeline vera. */}
         <div className="gantt-no-export" style={{ display: 'flex' }}>
-          <div style={{ width: LABEL_COLUMN_WIDTH, flexShrink: 0 }} />
+          <div style={{ width: labelWidth, flexShrink: 0 }} />
           <div
             className="table-scroll-mirror"
             ref={topScrollRef}
@@ -1513,21 +1794,33 @@ export function BacklogGanttChart({
       {/* Colonna ID: fuori dall'area di scroll orizzontale (gantt-timeline-col
           sotto), resta quindi sempre visibile scorrendo a destra. */}
       <div className="gantt-outer">
-        <div className="gantt-labels-col" style={{ width: LABEL_COLUMN_WIDTH }}>
+        <div className={`gantt-labels-col${labelsExpanded ? ' gantt-labels-expanded' : ''}`} style={{ width: labelWidth }}>
           {items.map((item, row) => (
             <Fragment key={item.id}>
+              {groupLabelRows(row)}
               <div
-                className="gantt-label-row"
+                className={`gantt-label-row${groupedIds.has(item.id) ? ' gantt-in-group' : ''}`}
                 style={{ height: ROW_HEIGHT, ...rowDragStyle(item) }}
                 {...rowDragHandlers(item)}
                 {...rowDropHandlers(item)}
               >
+                <div className="gantt-label-key">
                 {jiraBrowseUrl ? (
                   <a href={`${jiraBrowseUrl}${item.jira_key}`} target="_blank" rel="noreferrer" draggable={false}>
                     {item.jira_key}
                   </a>
                 ) : (
                   item.jira_key
+                )}
+                {scopeFlag?.(item) === 'mandatory' && (
+                  <span className="gantt-scope-flag gantt-scope-mandatory" title="Mandatorio nello Scope (Dashboard)">
+                    ★
+                  </span>
+                )}
+                {scopeFlag?.(item) === 'tentative' && (
+                  <span className="gantt-scope-flag gantt-scope-tentative" title="Tentative nello Scope (Dashboard)">
+                    ?
+                  </span>
                 )}
                 {item.is_activity && (
                   <span
@@ -1551,10 +1844,17 @@ export function BacklogGanttChart({
                     ✓ dev · {ACTIVITY_PHASES.find((p) => p.value === item.closure_phase)?.label ?? 'Execution'}
                   </span>
                 )}
+                </div>
+                {labelsExpanded && (
+                  <span className="gantt-label-summary" title={item.summary ?? undefined}>
+                    {item.summary ?? ''}
+                  </span>
+                )}
               </div>
               {row === cutoffRow && <div className="gantt-forecast-cutoff" style={{ height: CUTOFF_BAND_HEIGHT }} />}
             </Fragment>
           ))}
+          {groupLabelRows(items.length)}
         </div>
 
         <div
@@ -1623,6 +1923,7 @@ export function BacklogGanttChart({
 
               return (
                 <Fragment key={item.id}>
+                {groupTimelineRows(row)}
                 <div
                   className="gantt-timeline-row"
                   data-gantt-item={item.id}
@@ -2007,6 +2308,7 @@ Completamento: ${Math.round(itemCompletion(item)! * 100)}%` : '') +
                 </Fragment>
               )
             })}
+            {groupTimelineRows(items.length)}
             {/* Linea di oggi su tutta l'altezza, sopra le barre (sempre
                 visibile) ma trasparente al mouse. */}
             <div
