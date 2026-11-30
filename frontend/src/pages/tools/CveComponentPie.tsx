@@ -1,41 +1,23 @@
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts'
 import type { CveIssue } from '../../api/types'
+import { componentColors } from '../../lib/cveComponents'
 
 // Torta delle CVE per component Jira (Core, INTS, PAS...): conta le CVE
 // mostrate dalla tabella, quindi segue i filtri (stato, severity, ricerca...).
-// Il colore segue il component, non la sua posizione: e' assegnato
-// sull'ordine dei component in tutte le CVE salvate, cosi' filtrando i
-// colori non cambiano. Palette categoriale a 8 colori validata (skill
-// dataviz); oltre l'ottavo component si raggruppa in "Altri".
-
-const PALETTE = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948']
-const NEUTRAL = '#9aa1ab'
-const NO_COMPONENT = 'Senza component'
-const OTHERS = 'Altri'
-
-const componentOf = (c: CveIssue) => c.components[0] ?? NO_COMPONENT
+// Colori condivisi col grafico delle scadenze (lib/cveComponents.ts).
 
 type Slice = { name: string; value: number; color: string }
 
 export function CveComponentPie({ all, visible }: { all: CveIssue[]; visible: CveIssue[] }) {
-  // Ordine stabile: per numero di CVE su tutte quelle salvate.
-  const totals = new Map<string, number>()
-  for (const c of all) {
-    const name = componentOf(c)
-    if (name !== NO_COMPONENT) totals.set(name, (totals.get(name) ?? 0) + 1)
-  }
-  const ordered = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([n]) => n)
-  const colorOf = new Map(ordered.slice(0, PALETTE.length).map((name, i) => [name, PALETTE[i]]))
-
+  const { names, colorOf, groupOf } = componentColors(all)
   const counts = new Map<string, number>()
   for (const c of visible) {
-    const raw = componentOf(c)
-    const name = raw === NO_COMPONENT || colorOf.has(raw) ? raw : OTHERS
+    const name = groupOf(c)
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
-  const slices: Slice[] = [...ordered.filter((n) => colorOf.has(n)), OTHERS, NO_COMPONENT]
+  const slices: Slice[] = names
     .filter((name) => counts.get(name))
-    .map((name) => ({ name, value: counts.get(name) ?? 0, color: colorOf.get(name) ?? NEUTRAL }))
+    .map((name) => ({ name, value: counts.get(name) ?? 0, color: colorOf(name) }))
   const total = visible.length
   const percent = (value: number) =>
     total ? `${((value / total) * 100).toLocaleString('it-IT', { maximumFractionDigits: 1 })}%` : '0%'

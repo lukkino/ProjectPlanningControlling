@@ -143,7 +143,7 @@ export function CvePage() {
       (c) =>
         !hiddenStatuses.has(c.status ?? '-') &&
         !hiddenSeverities.has(c.severity ?? '-') &&
-        (minCvss === 0 || (c.cvss_inpeco ?? c.cvss_base ?? 0) >= minCvss) &&
+        (minCvss === 0 || (cveScore(c) ?? 0) >= minCvss) &&
         (!discoveredIn || c.discovered_in === discoveredIn) &&
         (fixVersion === '' || (fixVersion === 'with') === c.fix_versions.length > 0) &&
         words.every((w) => searchable(c).includes(w)),
@@ -161,9 +161,9 @@ export function CvePage() {
     .filter(([v]) => v)
     .sort((a, b) => a[0].localeCompare(b[0]))
   const open = visible.filter((c) => c.status_category !== 'done')
-  const criticalOpen = open.filter((c) => (c.cvss_inpeco ?? c.cvss_base ?? 0) >= 9).length
+  const criticalOpen = open.filter((c) => (cveScore(c) ?? 0) >= 9).length
   const highOpen = open.filter((c) => {
-    const score = c.cvss_inpeco ?? c.cvss_base ?? 0
+    const score = cveScore(c) ?? 0
     return score >= 7 && score < 9
   }).length
   const filtered =
@@ -250,11 +250,11 @@ export function CvePage() {
             <span className="cve-stat-value">{open.length}</span>
             <span className="muted">non chiusi</span>
           </div>
-          <div className="cve-stat" title="Non chiusi con CVSS ≥ 9 (punteggio Inpeco, o base se manca)">
+          <div className="cve-stat" title="Non chiusi con CVSS ≥ 9 (punteggio Inpeco; il base solo per le CVE non ancora analizzate)">
             <span className="cve-stat-value cve-critical">{criticalOpen}</span>
             <span className="muted">critici aperti</span>
           </div>
-          <div className="cve-stat" title="Non chiusi con CVSS tra 7 e 8,9 (punteggio Inpeco, o base se manca)">
+          <div className="cve-stat" title="Non chiusi con CVSS tra 7 e 8,9 (punteggio Inpeco; il base solo per le CVE non ancora analizzate)">
             <span className="cve-stat-value cve-high">{highOpen}</span>
             <span className="muted">alti aperti</span>
           </div>
@@ -264,7 +264,7 @@ export function CvePage() {
       {all.length > 0 && (
         <div className="cve-charts">
           <CveComponentPie all={all} visible={visible} />
-          <CveDeadlineChart visible={visible} />
+          <CveDeadlineChart all={all} visible={visible} />
         </div>
       )}
 
@@ -308,7 +308,7 @@ export function CvePage() {
               </button>
             ))}
           </div>
-          <label className="cve-select" title="Punteggio CVSS Inpeco (o base se manca)">
+          <label className="cve-select" title="Punteggio CVSS Inpeco; il base solo per le CVE non ancora analizzate (non Confirmed, Rejected o Done)">
             CVSS
             <select value={minCvss} onChange={(e) => setMinCvss(Number(e.target.value))}>
               <option value={0}>tutti</option>
@@ -378,7 +378,7 @@ export function CvePage() {
                     {header(
                       'due',
                       'Scadenza',
-                      'Confirmed: dalla data di conferma, CVSS Inpeco ≥ 9 entro 4 settimane, > 7 e < 9 entro 24 settimane, le altre da pianificare',
+                      'Confirmed: dalla data di conferma, CVSS Inpeco ≥ 9 entro 4 settimane, ≥ 7 e < 9 entro 24 settimane, le altre da pianificare',
                     )}
                     <th>Chiuso</th>
                   </tr>

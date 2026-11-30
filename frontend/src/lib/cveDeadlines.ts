@@ -4,7 +4,7 @@ import { parseBackendDateTime } from './dates'
 // Scadenze di risoluzione delle CVE in stato Confirmed, dalla data di
 // conferma (ultimo passaggio a Confirmed in Jira) e dal CVSS Inpeco:
 // - CVSS >= 9: entro 4 settimane;
-// - CVSS > 7 e < 9: entro 24 settimane;
+// - CVSS >= 7 e < 9: entro 24 settimane;
 // - le altre Confirmed: da pianificare (nessuna scadenza).
 // Le CVE non Confirmed (Done, Rejected...) non hanno scadenza.
 
@@ -12,21 +12,27 @@ export type CveTier = 'critical' | 'high' | 'plan'
 
 export const CVE_TIERS: Record<CveTier, { label: string; weeks: number | null }> = {
   critical: { label: 'CVSS ≥ 9 · entro 4 settimane', weeks: 4 },
-  high: { label: 'CVSS > 7 e < 9 · entro 24 settimane', weeks: 24 },
+  high: { label: 'CVSS ≥ 7 e < 9 · entro 24 settimane', weeks: 24 },
   plan: { label: 'Da pianificare', weeks: null },
 }
 
 export const CONFIRMED_STATUS = 'Confirmed'
 
-// Punteggio usato per le regole: il CVSS Inpeco, o il base se manca.
-export const cveScore = (c: CveIssue) => c.cvss_inpeco ?? c.cvss_base
+// Stati delle CVE gia' analizzate: per queste conta solo il CVSS Inpeco.
+const ANALYZED_STATUSES = new Set(['confirmed', 'rejected', 'done'])
+export const isAnalyzed = (c: CveIssue) => ANALYZED_STATUSES.has((c.status ?? '').toLowerCase())
+
+// Punteggio usato per classificare (fasce, scadenze, riepiloghi, filtro CVSS):
+// il CVSS Inpeco. Il base solo per le CVE non ancora analizzate, che non
+// hanno ancora il punteggio Inpeco.
+export const cveScore = (c: CveIssue): number | null => c.cvss_inpeco ?? (isAnalyzed(c) ? null : c.cvss_base)
 
 export function cveTier(c: CveIssue): CveTier | null {
   if (c.status !== CONFIRMED_STATUS) return null
   const score = cveScore(c)
   if (score == null) return 'plan'
   if (score >= 9) return 'critical'
-  if (score > 7) return 'high'
+  if (score >= 7) return 'high'
   return 'plan'
 }
 

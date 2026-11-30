@@ -1475,6 +1475,11 @@ ul.changelog-body { padding-left: 20px; }
 .cve-select { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .cve-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 16px; margin-bottom: 16px; }
 .cve-charts > .card { margin: 0; min-width: 0; }
+.cve-deadline-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 4px; }
+.cve-split-toggle { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.cve-split-toggle button { border: 0; border-radius: 0; background: var(--surface); color: var(--text-muted); padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.cve-split-toggle button + button { border-left: 1px solid var(--border); }
+.cve-split-toggle button.active { background: var(--primary); color: #fff; }
 .cve-deadline-kpis { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; margin-bottom: 8px; }
 .cve-deadline-kpis b { font-size: 16px; }
 .cve-kpi-alert { color: #b42318; }
