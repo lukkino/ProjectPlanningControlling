@@ -433,6 +433,22 @@ export function BacklogGanttChart({
     writeStored(LABELS_EXPANDED_STORAGE_KEY, value)
   }
   const labelWidth = labelsExpanded ? LABEL_COLUMN_EXPANDED_WIDTH : LABEL_COLUMN_WIDTH
+  // Parte del calendario visibile (scroll e larghezza): il titolo dei task di
+  // summary sta al centro della parte visibile della loro barra.
+  const [view, setView] = useState({ left: 0, width: 0 })
+  const readView = () => {
+    const wrap = wrapRef.current
+    if (wrap) setView((v) => (v.left === wrap.scrollLeft && v.width === wrap.clientWidth ? v : { left: wrap.scrollLeft, width: wrap.clientWidth }))
+  }
+  useEffect(() => {
+    const wrap = wrapRef.current
+    if (!wrap) return
+    readView()
+    const observer = new ResizeObserver(readView)
+    observer.observe(wrap)
+    return () => observer.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const [groupDrag, setGroupDrag] = useState<string | null>(null)
   const [groupDrop, setGroupDrop] = useState<string | null>(null)
   const hasGroups = !!groupOf && baseItems.some((i) => groupOf(i))
@@ -1108,6 +1124,21 @@ export function BacklogGanttChart({
       const span = groupSpan(group)
       const done = group.members.filter((i) => i.status === 'Done').length
       const left = span ? dayToX(span.start) : 0
+      const right = span ? dayToX(span.end) + dayWidth : 0
+      // Titolo centrato sulla parte visibile della barra (sulla vista se la
+      // barra e' fuori), senza uscire dalla vista.
+      const textWidth = Math.ceil((markTextWidth(`${group.name} · ${done}/${group.members.length} Done`, 700) * 12) / 11) + 8
+      // Nell'export PNG la "vista" e' tutto il calendario.
+      const viewLeft = exporting ? 0 : view.left
+      const viewRight = exporting ? chartWidth : view.left + (view.width || chartWidth)
+      const visibleFrom = span ? Math.max(left, viewLeft) : viewLeft
+      const visibleTo = span ? Math.min(right, viewRight) : viewRight
+      const center =
+        visibleTo > visibleFrom ? (visibleFrom + visibleTo) / 2 : (viewLeft + viewRight) / 2
+      const textCenter = Math.min(
+        Math.max(center, viewLeft + textWidth / 2),
+        Math.max(viewLeft + textWidth / 2, viewRight - textWidth / 2),
+      )
       return (
         <div
           key={`group:${group.name}`}
@@ -1120,10 +1151,10 @@ export function BacklogGanttChart({
           {span && (
             <div
               className="gantt-summary-bar"
-              style={{ left, width: dayToX(span.end) + dayWidth - left, background: COLOR_SUMMARY }}
+              style={{ left, width: right - left, background: COLOR_SUMMARY }}
             />
           )}
-          <span className="gantt-summary-text" style={{ left }}>
+          <span className="gantt-summary-text" style={{ left: textCenter, transform: 'translateX(-50%)' }}>
             {group.name}{' '}
             <span className="muted">
               · {done}/{group.members.length} Done
@@ -1864,6 +1895,7 @@ export function BacklogGanttChart({
           onScroll={() => {
             syncScroll(wrapRef, topScrollRef)
             mirrorHeaderScroll(wrapRef)
+            readView()
           }}
         >
           <div
