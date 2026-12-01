@@ -23,7 +23,7 @@ import { NonWorkingDaysModal, type NewNonWorkingDay } from '../components/NonWor
 import { ScenarioLinkModal } from '../components/ScenarioLinkModal'
 import { StatusBadge } from '../components/StatusBadge'
 import { SyncProgressModal } from '../components/SyncProgressModal'
-import { countsForCodefreeze, isDeveloped } from '../lib/backlogStats'
+import { countsForCodefreeze, isDeveloped, traditionalForecast } from '../lib/backlogStats'
 import { BacklogStatChips } from '../components/BacklogStatChips'
 import { formatDateTime, formatIsoDate, latestSyncedAt, workingDaysBetween } from '../lib/dates'
 import {
@@ -46,6 +46,7 @@ import {
 import { useProjectContext } from './useProjectContext'
 import { DateInput } from '../components/DateInput'
 import { scopeFlagsByKey, scopeGroupsByKey } from '../lib/scopeDiff'
+import { groupedOrder } from '../lib/backlogGroups'
 
 // Ordinamento esplicito (facoltativo) per stato, dall'alto verso il basso:
 // Done, In Progress, To Do. Alternativo al drag&drop manuale (che si basa
@@ -86,6 +87,8 @@ const FILTERS_OPEN_STORAGE_KEY = 'backlog-filters-open-v2'
 // Colonne della baseline: per un breve periodo erano nascoste di default; chi
 // le ha avute nascoste cosi' (non per scelta) le ritrova visibili una volta.
 const BASELINE_COLUMN_KEYS = ['baseline_start', 'baseline_finish', 'baseline_shift']
+// Stessa chiave del Gantt: il raggruppamento e' uno solo per le due viste.
+const GROUPS_STORAGE_KEY = 'gantt-groups-on-v1'
 const LEGACY_DEFAULT_HIDDEN_STORAGE_KEY = 'backlog-default-hidden-columns-v1'
 // Sempre visibile: senza la chiave Jira non si capisce a quale item si
 // riferisce la riga.
@@ -562,6 +565,25 @@ export function BacklogPage() {
       : scopeGroupOf(item)
         ? { name: scopeGroupOf(item)!, manual: false }
         : null
+  const groupKey = (item: BacklogItem) => groupOf(item)?.name ?? null
+  // Raggruppamento per argomento acceso/spento: vale per tabella e Gantt
+  // (stessa scelta, stesso ordine), ricordato per browser.
+  const [groupsOn, setGroupsOnState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(GROUPS_STORAGE_KEY) !== 'false'
+    } catch {
+      return true
+    }
+  })
+  const setGroupsOn = (value: boolean) => {
+    setGroupsOnState(value)
+    try {
+      localStorage.setItem(GROUPS_STORAGE_KEY, JSON.stringify(value))
+    } catch {
+      // senza storage la scelta vale solo per questa visita
+    }
+  }
+  const grouping = groupsOn && (items ?? []).some((i) => groupOf(i))
   const groupNames = [
     ...new Set([...scopeGroups.values(), ...(items ?? []).map((i) => i.summary_group).filter((g): g is string => !!g)]),
   ].sort((a, b) => a.localeCompare(b))
@@ -683,6 +705,16 @@ export function BacklogPage() {
             </a>
           ) : (
             item.jira_key
+          )}
+          {scopeFlagOf(item) === 'mandatory' && (
+            <span className="gantt-scope-flag gantt-scope-mandatory" title="Mandatorio nello Scope (Dashboard)">
+              ★
+            </span>
+          )}
+          {scopeFlagOf(item) === 'tentative' && (
+            <span className="gantt-scope-flag gantt-scope-tentative" title="Tentative nello Scope (Dashboard)">
+              ?
+            </span>
           )}
         </>
       ),
@@ -1405,6 +1437,29 @@ export function BacklogPage() {
   // posizione della linea (puo' essere uno scenario diverso dal code freeze
   // dell'increment): posizione ed etichetta restano coerenti, e se le due
   // date differiscono lo si dice.
+  // Date di Code Freeze previste, linee verticali nel Gantt: Traditional
+  // Forecasting dal backlog di adesso (come il box in alto) e Monte Carlo
+  // all'85% dell'ultima simulazione che lo ha.
+  const traditional = traditionalForecast(items ?? [])
+  const latestMonteCarlo = [...(simulations ?? [])].reverse().find((s) => s.completion_date_85pct) ?? null
+  const ganttForecastDates = [
+    {
+      name: 'Code Freeze (Traditional Forecasting)',
+      date: traditional.date,
+      color: '#2a78d6',
+      title: traditional.item
+        ? `Code Freeze previsto dal Traditional Forecasting: fine pianificata del PBI da fare che finisce per ultimo (${traditional.item.jira_key})`
+        : undefined,
+    },
+    {
+      name: 'Code Freeze (Monte Carlo 85%)',
+      date: latestMonteCarlo?.completion_date_85pct ?? null,
+      color: '#c26a00',
+      title: latestMonteCarlo
+        ? `Code Freeze previsto dal Monte Carlo (85%) nella simulazione del ${formatIsoDate(latestMonteCarlo.simulation_date) ?? '?'}`
+        : undefined,
+    },
+  ]
   const forecastDeadline = latestSimulation?.code_freeze_deadline ?? project.code_freeze_date
   const forecastCutoffLabel =
     `Forecasting - Code Freeze ${formatIsoDate(forecastDeadline) ?? '(data non impostata)'}` +
@@ -1520,13 +1575,45 @@ export function BacklogPage() {
 
   // Ordinamento per stato su richiesta esplicita: sort stabile, a parita' di
   // stato l'ordine di priorita' esistente resta invariato.
-  const displayItems = sortByStatus
+  // Con i gruppi accesi i PBI di ogni gruppo stanno insieme, nello stesso
+  // ordine del Gantt (vedi lib/backlogGroups).
+  const sortedItems = sortByStatus
     ? [...visibleItems].sort((a, b) => (STATUS_SORT_RANK[a.status] ?? 99) - (STATUS_SORT_RANK[b.status] ?? 99))
     : visibleItems
+  const displayItems = grouping ? groupedOrder(sortedItems, groupKey) : sortedItems
+  // Riga di intestazione del gruppo in tabella, prima del suo primo PBI.
+  const groupHeadById = new Map<number, { name: string; manual: boolean; count: number; done: number }>()
+  if (grouping) {
+    const firstIdByName = new Map<string, number>()
+    for (const item of displayItems) {
+      const g = groupOf(item)
+      if (!g) continue
+      if (!firstIdByName.has(g.name)) firstIdByName.set(g.name, item.id)
+      const firstId = firstIdByName.get(g.name)!
+      const head = groupHeadById.get(firstId) ?? { name: g.name, manual: false, count: 0, done: 0 }
+      head.manual ||= g.manual
+      head.count += 1
+      if (item.status === 'Done') head.done += 1
+      groupHeadById.set(firstId, head)
+    }
+  }
 
   // Sposta un item al posto di un altro: lo usano la tabella e il Gantt, che
   // mostrano lo stesso elenco nello stesso ordine (priority_order).
   const moveItem = (itemId: number, targetId: number) => {
+    // Coi gruppi l'ordine a schermo non segue da solo la priorita': si
+    // riscrive la priorita' di tutto il backlog nell'ordine raggruppato con
+    // la riga spostata, cosi' tabella, Gantt e Forecasting restano allineati.
+    if (grouping && !sortByStatus) {
+      const full = groupedOrder(items ?? [], groupKey)
+      const fromIndex = full.findIndex((i) => i.id === itemId)
+      const toIndex = full.findIndex((i) => i.id === targetId)
+      if (fromIndex === -1 || toIndex === -1) return
+      const [moved] = full.splice(fromIndex, 1)
+      full.splice(toIndex, 0, moved)
+      bulkUpdate.mutate(reorderUpdates(full))
+      return
+    }
     // displayItems (non visibleItems): con "Ordina per stato" attivo si
     // trascina comunque sull'elenco visibile a schermo, cosi' su/giu'
     // funziona anche li' - il nuovo priority_order si calcola tra i vicini
@@ -1597,11 +1684,13 @@ export function BacklogPage() {
     }
     const moved = sameGroup(movedIds)
     const target = sameGroup(targetIds)
-    const firstMoved = all.findIndex((i) => moved.has(i.id))
-    const firstTarget = all.findIndex((i) => target.has(i.id))
+    // Si parte dall'ordine raggruppato: i gruppi sono blocchi contigui.
+    const ordered = groupedOrder(all, groupKey)
+    const firstMoved = ordered.findIndex((i) => moved.has(i.id))
+    const firstTarget = ordered.findIndex((i) => target.has(i.id))
     if (firstMoved < 0 || firstTarget < 0) return
-    const rest = all.filter((i) => !moved.has(i.id))
-    const block = all.filter((i) => moved.has(i.id))
+    const rest = ordered.filter((i) => !moved.has(i.id))
+    const block = ordered.filter((i) => moved.has(i.id))
     const at =
       firstMoved < firstTarget
         ? rest.reduce((last, i, index) => (target.has(i.id) ? index : last), -1) + 1
@@ -1916,6 +2005,14 @@ export function BacklogPage() {
           Ordina per stato (Done, In Progress, To Do)
         </label>
 
+        <label
+          style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+          title="PBI raggruppati per argomento (colonna Gruppo, altrimenti lo Scope della Dashboard), come nel Gantt: stesso ordine nelle due viste. I PBI senza gruppo restano al loro posto"
+        >
+          <input type="checkbox" checked={groupsOn} onChange={(e) => setGroupsOn(e.target.checked)} />
+          Raggruppa per gruppo (come nel Gantt)
+        </label>
+
         {availableTypes.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <span className="muted">Tipo:</span>
@@ -2074,6 +2171,7 @@ export function BacklogPage() {
           forecastCutoffLabel={forecastCutoffLabel}
           codeFreezeDate={project.code_freeze_date}
           phases={ganttPhases}
+          forecastDates={ganttForecastDates}
           nonWorkingDays={nonWorkingDays}
           exportName={`Gantt_${project.code}`}
           planBarChange={planGanttChange}
@@ -2090,6 +2188,8 @@ export function BacklogPage() {
           scopeFlag={scopeFlagOf}
           groupOf={groupOf}
           onGroupMove={moveGroup}
+          groupsOn={groupsOn}
+          onGroupsOnChange={setGroupsOn}
         />
       )}
       {view === 'gantt' && applyGanttChange.isError && (
@@ -2283,6 +2383,22 @@ export function BacklogPage() {
           <tbody>
             {displayItems.map((item, rowIndex) => (
               <Fragment key={item.id}>
+              {groupHeadById.has(item.id) && (
+                <tr
+                  className="backlog-group-row"
+                  title={`${groupHeadById.get(item.id)!.name}: ${groupHeadById.get(item.id)!.count} PBI, ${groupHeadById.get(item.id)!.done} Done · ${groupHeadById.get(item.id)!.manual ? 'gruppo scelto nel Backlog' : 'gruppo dallo Scope'}`}
+                >
+                  <td colSpan={orderedColumns.length + 4}>
+                    <div className="backlog-group-head">
+                      {groupHeadById.get(item.id)!.name}{' '}
+                      <span className="muted">
+                        · {groupHeadById.get(item.id)!.done}/{groupHeadById.get(item.id)!.count} Done
+                      </span>
+                    </div>
+                    <div className="backlog-group-bar" />
+                  </td>
+                </tr>
+              )}
               <tr
                 className={forecastHighlightIds.has(item.id) ? 'forecast-highlight' : undefined}
                 onDragOver={(e) => e.preventDefault()}

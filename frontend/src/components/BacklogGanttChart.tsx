@@ -122,6 +122,10 @@ const NON_WORKING_FILL =
 // calendario (anche nel PNG esportato, che mostra il giorno dell'export).
 const COLOR_TODAY = '#d3402f'
 const TODAY_LABEL = 'Today'
+// Linee delle date di fine previste, se visibili (scelta ricordata per browser).
+const FORECAST_LINES_STORAGE_KEY = 'gantt-forecast-lines-v1'
+export type ForecastDate = { name: string; date: string | null; color: string; title?: string }
+const NO_FORECAST_DATES: ForecastDate[] = []
 
 // Larghezza reale di un'etichetta del calendario (11px, con il font della
 // pagina), per capire quando due etichette vicine si sovrapporrebbero: una
@@ -303,6 +307,9 @@ type Props = {
   // milestone: la fase ha una milestone collegata, che nel Gantt sta sulla
   // sua data: niente linea tratteggiata, un rombo nel calendario.
   phases?: { name: string; date: string | null; milestone?: boolean; milestoneDone?: boolean }[]
+  // Date di Code Freeze previste (Traditional Forecasting, Monte Carlo): linee
+  // verticali col loro colore, nascondibili col pulsante Forecast.
+  forecastDates?: ForecastDate[]
   // Giorni non lavorativi del team: una fascia per periodo.
   nonWorkingDays?: NonWorkingDay[]
   // Prefisso del nome del PNG esportato (es. "Gantt_PTBSYS-123"), seguito
@@ -344,6 +351,10 @@ type Props = {
   // si spostano subito prima o dopo quelli del gruppo di destinazione
   // (target), nell'ordine del backlog (assente = gruppi non trascinabili).
   onGroupMove?: (movedIds: number[], targetIds: number[]) => void
+  // Raggruppamento acceso/spento, condiviso con la tabella del Backlog; se
+  // manca lo decide il Gantt (ricordato per browser).
+  groupsOn?: boolean
+  onGroupsOnChange?: (value: boolean) => void
 }
 
 // Task di summary: un gruppo di PBI. beforeRow = riga (in items) prima della
@@ -381,6 +392,7 @@ export function BacklogGanttChart({
   forecastCutoffLabel,
   codeFreezeDate = null,
   phases = NO_PHASES,
+  forecastDates = NO_FORECAST_DATES,
   nonWorkingDays = NO_NON_WORKING_DAYS,
   exportName = 'Gantt',
   planBarChange,
@@ -395,6 +407,8 @@ export function BacklogGanttChart({
   scopeFlag,
   groupOf,
   onGroupMove,
+  groupsOn: groupsOnProp,
+  onGroupsOnChange,
 }: Props) {
   // Esporta PNG: l'immagine mostra solo il lavoro ancora da fare (gli item
   // visibili col filtro, senza i Done) e il calendario si stringe sulle loro
@@ -404,11 +418,19 @@ export function BacklogGanttChart({
   const baseItems = exporting && allItems.some(notDone) ? allItems.filter(notDone) : allItems
 
   // Task di summary per gruppo: i gruppi nell'ordine del loro primo PBI (la
-  // priorita' del backlog), i PBI di ogni gruppo nel loro ordine, quelli
-  // senza gruppo in fondo. Un gruppo chiuso mostra solo la riga di summary.
-  const [groupsOn, setGroupsOnState] = useState<boolean>(() => readStored(GROUPS_STORAGE_KEY, true))
+  // priorita' del backlog), i PBI di ogni gruppo nel loro ordine. I PBI
+  // senza gruppo restano slegati, al loro posto nella priorita', senza una
+  // riga di summary. Un gruppo chiuso mostra solo la riga di summary.
+  const [forecastOn, setForecastOnState] = useState<boolean>(() => readStored(FORECAST_LINES_STORAGE_KEY, true))
+  const setForecastOn = (value: boolean) => {
+    setForecastOnState(value)
+    writeStored(FORECAST_LINES_STORAGE_KEY, value)
+  }
+  const [groupsOnState, setGroupsOnState] = useState<boolean>(() => readStored(GROUPS_STORAGE_KEY, true))
+  const groupsOn = groupsOnProp ?? groupsOnState
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(readStored<string[]>(COLLAPSED_STORAGE_KEY, [])))
   const setGroupsOn = (value: boolean) => {
+    if (onGroupsOnChange) return onGroupsOnChange(value)
     setGroupsOnState(value)
     writeStored(GROUPS_STORAGE_KEY, value)
   }
@@ -422,7 +444,7 @@ export function BacklogGanttChart({
     })
   }
   // Trascinamento delle righe di summary: gruppo trascinato e gruppo sotto il
-  // puntatore. "Senza gruppo" resta sempre in fondo, non si trascina.
+  // puntatore.
   // Linguetta della colonna delle chiavi: stretta (solo la chiave) o larga,
   // con il summary intero dei PBI e il nome intero dei gruppi.
   const [labelsExpanded, setLabelsExpandedState] = useState<boolean>(() =>
@@ -457,26 +479,30 @@ export function BacklogGanttChart({
   let items = baseItems
   if (grouping) {
     const byName = new Map<string, GanttGroup>()
-    const ungrouped: GanttGroup = { name: NO_GROUP, manual: false, members: [], beforeRow: 0 }
     for (const item of baseItems) {
       const g = groupOf!(item)
-      if (!g) {
-        ungrouped.members.push(item)
-        continue
-      }
+      if (!g) continue
       let group = byName.get(g.name)
       if (!group) {
         group = { name: g.name, manual: false, members: [], beforeRow: 0 }
         byName.set(g.name, group)
-        groups.push(group)
       }
       group.manual ||= g.manual
       group.members.push(item)
     }
-    if (ungrouped.members.length) groups.push(ungrouped)
+    // Ogni gruppo entra al posto del suo primo PBI, tutto insieme; i PBI
+    // senza gruppo restano dove sono.
     items = []
-    for (const group of groups) {
+    for (const item of baseItems) {
+      const g = groupOf!(item)
+      if (!g) {
+        items.push(item)
+        continue
+      }
+      const group = byName.get(g.name)!
+      if (groups.includes(group)) continue
       group.beforeRow = items.length
+      groups.push(group)
       if (!collapsed.has(group.name)) items.push(...group.members)
     }
   }
@@ -707,6 +733,11 @@ export function BacklogGanttChart({
   }
   addMark(codeFreezeDay, 'Code Freeze')
   for (const phase of phases) addMark(dateStrToEpochDays(phase.date), phase.name)
+  const shownForecasts = forecastOn ? forecastDates.filter((f) => dateStrToEpochDays(f.date) !== null) : []
+  for (const f of shownForecasts) addMark(dateStrToEpochDays(f.date), f.name)
+  // Colore di una data: Code Freeze, poi le date previste, poi le fasi.
+  const forecastColorOn = (day: number) =>
+    shownForecasts.find((f) => dateStrToEpochDays(f.date) === day && namesByDay.get(day)!.includes(f.name))?.color ?? null
   // Fasi con la milestone collegata: rombo nel calendario. La linea
   // tratteggiata resta solo se nello stesso giorno c'e' altro (Code Freeze,
   // fasi senza milestone).
@@ -1010,7 +1041,7 @@ export function BacklogGanttChart({
       start: alignRight ? lineX(day) - (milestone ? gap : 3) - width : lineX(day) - (milestone ? MILESTONE_HALF : 0) + (milestone ? 0 : 6),
       width: width + (milestone ? MILESTONE_HALF + gap : 0),
       lane: 0,
-      color: day === codeFreezeDay ? 'var(--success)' : COLOR_PHASE,
+      color: day === codeFreezeDay ? 'var(--success)' : (forecastColorOn(day) ?? COLOR_PHASE),
       position: alignRight ? { right: chartWidth - lineX(day) + (milestone ? gap : 3) } : { left: lineX(day) + gap },
     }
   })
@@ -1119,6 +1150,24 @@ export function BacklogGanttChart({
         <span className="gantt-summary-name">{group.name}</span>
       </div>
     ))
+  // Linee verticali di Code Freeze, fasi e date previste, ripetute in ogni
+  // riga del calendario (anche quelle di summary, senza interruzioni).
+  const markLines = () =>
+    marks
+      .filter((mark) => mark.line)
+      .map((mark) => (
+        <div
+          key={`mark:${mark.day}`}
+          title={mark.label}
+          style={{
+            position: 'absolute',
+            left: lineX(mark.day) - 2,
+            top: 0,
+            bottom: 0,
+            borderLeft: `3px dashed ${mark.color}`,
+          }}
+        />
+      ))
   const groupTimelineRows = (row: number) =>
     headersAt.get(row)?.map((group) => {
       const span = groupSpan(group)
@@ -1148,6 +1197,7 @@ export function BacklogGanttChart({
           onClick={() => toggleCollapsed(group.name)}
           {...groupDropProps(group)}
         >
+          {markLines()}
           {span && (
             <div
               className="gantt-summary-bar"
@@ -1387,6 +1437,12 @@ export function BacklogGanttChart({
             Code Freeze {formatEpochDaysAsDate(codeFreezeDay)}
           </span>
         )}
+        {shownForecasts.map((f) => (
+          <span key={f.name} className="muted" style={{ display: 'flex', alignItems: 'center', gap: 5 }} title={f.title}>
+            <span style={{ width: 0, height: 12, borderLeft: `3px dashed ${f.color}`, display: 'inline-block' }} />
+            {f.name} {formatEpochDaysAsDate(dateStrToEpochDays(f.date)!)}
+          </span>
+        ))}
         {phases.some((phase) => phase.date !== null) && (
           <span className="muted" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
             <span style={{ width: 0, height: 12, borderLeft: `3px dashed ${COLOR_PHASE}`, display: 'inline-block' }} />
@@ -1509,6 +1565,16 @@ export function BacklogGanttChart({
               aria-pressed={showBaseline}
             >
               Mostra baseline
+            </button>
+          )}
+          {forecastDates.some((f) => f.date) && (
+            <button
+              className={forecastOn ? 'btn btn-primary' : 'btn'}
+              onClick={() => setForecastOn(!forecastOn)}
+              title="Linee verticali del Code Freeze previsto: dal Traditional Forecasting (fine pianificata dell'ultimo PBI da fare) e dal Monte Carlo all'85% dell'ultima simulazione del Forecasting"
+              aria-pressed={forecastOn}
+            >
+              Forecast
             </button>
           )}
           {hasGroups && (
@@ -1962,21 +2028,7 @@ export function BacklogGanttChart({
                   style={{ height: ROW_HEIGHT, ...rowDragStyle(item), ...linkTargetStyle(item) }}
                   {...rowDropHandlers(item)}
                 >
-                  {marks
-                    .filter((mark) => mark.line)
-                    .map((mark) => (
-                    <div
-                      key={mark.day}
-                      title={mark.label}
-                      style={{
-                        position: 'absolute',
-                        left: lineX(mark.day) - 2,
-                        top: 0,
-                        bottom: 0,
-                        borderLeft: `3px dashed ${mark.color}`,
-                      }}
-                    />
-                  ))}
+                  {markLines()}
 
                   {/* Il contenitore copre le barre dell'item e il summary vi
                       resta agganciato scorrendo il Gantt: segue la barra fino

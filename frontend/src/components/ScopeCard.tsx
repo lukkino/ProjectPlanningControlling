@@ -36,6 +36,10 @@ type RichTextProps = {
   onCheck?: (value: string | null) => void
   syncPaused?: boolean
   inProgressKeys?: string[]
+  // Clic sul testo (non su link, caselle o pulsanti, e non a fine di una
+  // selezione): entra in modifica come in Jira, con la posizione del clic
+  // nel documento per mettere li' il cursore.
+  onActivate?: (pos: number | null) => void
 }
 
 const NO_KEYS: string[] = []
@@ -50,7 +54,7 @@ function useInProgressKeys(editor: Editor, keys: string[]) {
 // Sola lettura di un testo formattato (vedi lib/richText): stesso motore e
 // stesso CSS dell'editor, cosi' cio' che si vede modificando e' identico a
 // cio' che resta dopo il salvataggio.
-export function RichText({ text, onCheck, syncPaused = false, inProgressKeys = NO_KEYS }: RichTextProps) {
+export function RichText({ text, onCheck, syncPaused = false, inProgressKeys = NO_KEYS, onActivate }: RichTextProps) {
   const checkable = !!onCheck
   const editor = useEditor(
     {
@@ -69,8 +73,10 @@ export function RichText({ text, onCheck, syncPaused = false, inProgressKeys = N
   useInProgressKeys(editor, inProgressKeys)
 
   const onCheckRef = useRef(onCheck)
+  const onActivateRef = useRef(onActivate)
   useEffect(() => {
     onCheckRef.current = onCheck
+    onActivateRef.current = onActivate
   })
 
   // Listener nativo sul contenitore: le caselle sono create da TipTap fuori
@@ -84,12 +90,29 @@ export function RichText({ text, onCheck, syncPaused = false, inProgressKeys = N
       if (!onCheckRef.current || !(box instanceof HTMLInputElement) || box.type !== 'checkbox') return
       if (setTaskCheckedFromDom(editor, box)) onCheckRef.current(editorToStoredHtml(editor))
     }
+    const handleClick = (event: MouseEvent) => {
+      if (!onActivateRef.current || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return
+      const target = event.target
+      if (target instanceof Element && target.closest('a, input, label, button')) return
+      // Chi seleziona del testo (per copiarlo) non vuole entrare in modifica.
+      if (!(window.getSelection()?.isCollapsed ?? true)) return
+      const pos = editor.view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? null
+      onActivateRef.current(pos)
+    }
     wrapper.addEventListener('change', handleChange)
-    return () => wrapper.removeEventListener('change', handleChange)
+    wrapper.addEventListener('click', handleClick)
+    return () => {
+      wrapper.removeEventListener('change', handleChange)
+      wrapper.removeEventListener('click', handleClick)
+    }
   }, [editor])
 
   return (
-    <div ref={wrapperRef}>
+    <div
+      ref={wrapperRef}
+      className={onActivate ? 'rich-text-activatable' : undefined}
+      title={onActivate ? 'Clicca per modificare' : undefined}
+    >
       <EditorContent editor={editor} />
     </div>
   )
@@ -395,6 +418,8 @@ function Toolbar({ editor }: { editor: Editor }) {
 
 type EditorProps = {
   initialText: string | null
+  // Dove mettere il cursore all'apertura (posizione del clic); se manca, in fondo.
+  initialPos: number | null
   inProgressKeys: string[]
   // Scope congelato: la modifica finisce nel registro, con il motivo.
   frozen: boolean
@@ -404,12 +429,12 @@ type EditorProps = {
   onCancel: () => void
 }
 
-function ScopeEditor({ initialText, inProgressKeys, frozen, saving, error, onSave, onCancel }: EditorProps) {
+function ScopeEditor({ initialText, initialPos, inProgressKeys, frozen, saving, error, onSave, onCancel }: EditorProps) {
   const [note, setNote] = useState('')
   const editor = useEditor({
     extensions: richTextExtensions({ editable: true }),
     content: toEditorHtml(initialText),
-    autofocus: 'end',
+    autofocus: initialPos ?? 'end',
     editorProps: { attributes: { class: 'rich-text', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Scope' } },
   })
   useInProgressKeys(editor, inProgressKeys)
@@ -520,6 +545,7 @@ export function ScopeCard({ projectId, title, scope, narrative, frozenAt, frozen
   const [tab, setTab] = useState<ScopeTab>('schematic')
   const [editing, setEditing] = useState(false)
   const [editorText, setEditorText] = useState<string | null>(null)
+  const [editorPos, setEditorPos] = useState<number | null>(null)
   const [copied, setCopied] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   // Verifica di coerenza tra Scope schematico e backlog.
@@ -598,9 +624,10 @@ export function ScopeCard({ projectId, title, scope, narrative, frozenAt, frozen
     }
   }
 
-  const startEditing = (text: string | null) => {
+  const startEditing = (text: string | null, pos: number | null = null) => {
     save.reset()
     setEditorText(text)
+    setEditorPos(pos)
     setEditing(true)
   }
 
@@ -798,10 +825,16 @@ export function ScopeCard({ projectId, title, scope, narrative, frozenAt, frozen
               onCheck={tab === 'schematic' ? (value) => save.mutate({ value }) : undefined}
               syncPaused={save.isPending}
               inProgressKeys={inProgressKeys}
+              onActivate={(pos) => startEditing(current, pos)}
             />
           </div>
         ) : (
-          <p className="muted" style={{ margin: 0 }}>
+          <p
+            className="muted rich-text-activatable"
+            style={{ margin: 0 }}
+            title="Clicca per scrivere"
+            onClick={() => startEditing(current)}
+          >
             {tab === 'schematic' ? 'Nessuno scope definito.' : 'Nessun testo discorsivo: generalo dal backlog o scrivilo a mano.'}
           </p>
         ))}
@@ -819,6 +852,7 @@ export function ScopeCard({ projectId, title, scope, narrative, frozenAt, frozen
       {editing && (
         <ScopeEditor
           initialText={editorText}
+          initialPos={editorPos}
           inProgressKeys={inProgressKeys}
           frozen={frozen && tab === 'schematic'}
           saving={save.isPending}

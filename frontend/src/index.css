@@ -737,6 +737,10 @@ tr.phase-current input { background: #e6eefc; }
    condividono .rich-text, cosi' cio' che si vede modificando e' identico a
    cio' che resta dopo il salvataggio. */
 .rich-text { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; white-space: normal; outline: none; }
+/* Scope in sola lettura che si apre in modifica al clic (come in Jira). */
+.rich-text-activatable { cursor: text; border-radius: 6px; margin: -4px -6px; padding: 4px 6px; transition: background 0.12s; }
+.rich-text-activatable:hover { background: var(--bg); }
+.rich-text-activatable a, .rich-text-activatable input, .rich-text-activatable label { cursor: pointer; }
 .rich-text > :first-child { margin-top: 0; }
 .rich-text > :last-child { margin-bottom: 0; }
 .rich-text p { margin: 0 0 6px; }
@@ -1743,6 +1747,15 @@ ul.changelog-body { padding-left: 20px; }
 .gantt-scope-flag { display: inline-block; margin-left: 4px; padding: 0 4px; border-radius: 6px; font-size: 11px; font-weight: 700; line-height: 15px; }
 .gantt-scope-mandatory { background: #fde8e8; color: var(--danger); }
 .gantt-scope-tentative { background: #fff2df; color: var(--warning); }
+/* Tabella del Backlog: riga del gruppo, titolo e linea nera come il task di
+   summary del Gantt. Il titolo resta a vista scorrendo in orizzontale. */
+.backlog-group-row td { padding: 8px 8px 10px; background: var(--surface); }
+.backlog-group-head { position: sticky; left: 8px; display: inline-block; font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; }
+.backlog-group-bar { position: relative; height: 6px; margin-top: 3px; background: #3d4450; border-radius: 1px; }
+.backlog-group-bar::before,
+.backlog-group-bar::after { content: ''; position: absolute; top: 6px; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid #3d4450; }
+.backlog-group-bar::before { left: 0; }
+.backlog-group-bar::after { right: 0; }
 /* Gantt: task di summary (gruppi di PBI per argomento, dallo Scope o dalla
    colonna Gruppo del Backlog) e PBI rientrati sotto il loro gruppo. */
 .gantt-summary-label { cursor: pointer; background: #eef0f3; gap: 4px; font-weight: 700; overflow: hidden; }
