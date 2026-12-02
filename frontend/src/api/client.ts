@@ -24,6 +24,7 @@ import type {
   CycleTimeMetrics,
   DashboardMetrics,
   CertificationSyncResult,
+  BugIssue,
   CveIssue,
   CveSettings,
   CveSyncResult,
@@ -752,6 +753,13 @@ export const api = {
       updateSettings: (data: CveSettings) => put<CveSettings>('/tools/cve/settings', data),
       sync: () => post<CveSyncResult>('/tools/cve/sync'),
       syncProgress: () => request<SyncProgress>('/tools/cve/sync/progress'),
+    },
+    bugs: {
+      list: () => request<BugIssue[]>('/tools/bugs'),
+      getSettings: () => request<CveSettings>('/tools/bugs/settings'),
+      updateSettings: (data: CveSettings) => put<CveSettings>('/tools/bugs/settings', data),
+      sync: () => post<CveSyncResult>('/tools/bugs/sync'),
+      syncProgress: () => request<SyncProgress>('/tools/bugs/sync/progress'),
     },
     commercialCoding: {
       list: () => request<CommercialCodingTicket[]>('/tools/commercial-coding'),

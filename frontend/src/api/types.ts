@@ -1165,6 +1165,28 @@ export type CveSettings = { jql: string; is_default?: boolean }
 
 export type CveSyncResult = { created: number; updated: number; removed: number; total: number }
 
+// Tool Bug: un bug Jira letto dalla JQL del tool (is_cve: dalla pipeline
+// delle vulnerabilita', nascosto di default).
+export type BugIssue = {
+  id: number
+  jira_key: string
+  summary: string | null
+  status: string | null
+  status_category: string | null
+  severity: string | null
+  discovered_in: string | null
+  fix_versions: string[]
+  labels: string[]
+  components: string[]
+  assignee: string | null
+  reporter: string | null
+  is_cve: boolean
+  created: string | null
+  updated: string | null
+  resolved: string | null
+  synced_at: string | null
+}
+
 // Tool Commercial Coding: un ticket della lista SharePoint "Tickets" (sito Development).
 export type CommercialCodingTicket = {
   id: number

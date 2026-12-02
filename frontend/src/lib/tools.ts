@@ -24,6 +24,13 @@ export const TOOLS: ToolInfo[] = [
       'I bug di sicurezza aperti in Jira dalla pipeline delle vulnerabilità: CVE, pacchetto, CVSS, severity e stato, da una JQL modificabile, filtrabili e sincronizzati con un clic.',
   },
   {
+    path: '/tools/bugs',
+    icon: '🐞',
+    name: 'Bug',
+    description:
+      'I bug Jira di PTBSYS da una JQL modificabile: stato, severity, component, fix version e assignee, filtrabili (CVE nascoste di default) e sincronizzati con un clic.',
+  },
+  {
     path: '/tools/capacity-planner',
     icon: '🧮',
     name: 'Capacity Planner',

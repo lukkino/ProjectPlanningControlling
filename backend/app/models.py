@@ -1369,6 +1369,41 @@ class CveIssue(Base):
     synced_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+# Tool Bug: JQL predefinita di tutti i bug del progetto (CVE comprese; il
+# frontend le nasconde di default).
+DEFAULT_BUG_JQL = "project = PTBSYS AND type = Bug"
+
+
+class BugIssue(Base):
+    """Tool Bug: un bug Jira letto dalla JQL dell'utente
+    (UserSettings.bug_jql). Copia di sola lettura: la sync la riallinea a
+    Jira e toglie quelli non piu' nella JQL."""
+
+    __tablename__ = "tool_bug_issues"
+    __table_args__ = (UniqueConstraint("owner_id", "jira_key", name="uq_bug_issues_owner_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    jira_key: Mapped[str] = mapped_column(String(32))
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status_category: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Severity del bug (campo custom, lo stesso del tool CVE).
+    severity: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    discovered_in: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    fix_versions_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    labels_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    components_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assignee: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reporter: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Bug della pipeline delle vulnerabilita' (reporter bot o "CVE" nel summary).
+    is_cve: Mapped[bool] = mapped_column(Boolean, default=False)
+    created: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    updated: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    resolved: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    synced_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class CommercialCodingTicket(Base):
     """Tool Commercial Coding: un ticket della lista SharePoint "Tickets" del
     sito Development creato dall'utente, letto con le API REST di SharePoint
@@ -1538,6 +1573,8 @@ class UserSettings(Base):
     enh_jira_field: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Tool CVE: JQL dei bug di sicurezza (vuota = DEFAULT_CVE_JQL).
     cve_jql: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Tool Bug: JQL dei bug (vuota = DEFAULT_BUG_JQL).
+    bug_jql: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Dashboard: presentazione mensile "Project Review TTP" da aggiornare
     # (percorso del file; si parte dalla versione piu' recente nella cartella).
     ttp_review_path: Mapped[str | None] = mapped_column(Text, nullable=True)

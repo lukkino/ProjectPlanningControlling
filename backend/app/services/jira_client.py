@@ -1144,3 +1144,109 @@ def fetch_cves(
     except httpx.HTTPError as exc:
         raise JiraClientError(f"Errore di comunicazione con Jira: {exc}") from exc
     return results
+
+
+# --- Tool Bug -----------------------------------------------------------------
+# Account Jira del bot che apre i bug CVE (lo stesso di models.DEFAULT_CVE_JQL):
+# l'email del reporter puo' essere nascosta dalla privacy del profilo, l'id no.
+CVE_BUG_REPORTER_ACCOUNT_ID = "712020:e92dd447-7eab-4206-991a-87c85572c2ef"
+_CVE_WORD_RE = re.compile(r"\bCVE\b", re.IGNORECASE)
+
+
+def fetch_bugs(
+    base_url: str,
+    email: str,
+    api_token: str,
+    jql: str,
+    on_progress: Callable[[str, int, int], None] | None = None,
+) -> list[CveJiraIssue]:
+    """Issue della JQL del tool Bug, con i soli campi che servono. is_cve
+    segna i bug della pipeline delle vulnerabilita' (reporter bot o "CVE"
+    nel summary), che il frontend nasconde di default."""
+    report = on_progress or (lambda phase, done, total: None)
+    if not (base_url and email and api_token):
+        raise JiraClientError(
+            "Integrazione Jira non configurata: compila Jira base URL, email e API token "
+            "nella sezione Configurazione"
+        )
+    base_url = base_url.rstrip("/")
+    fields = [
+        "summary",
+        "status",
+        CVE_SEVERITY_FIELD,
+        "labels",
+        "components",
+        "fixVersions",
+        "assignee",
+        "reporter",
+        "created",
+        "updated",
+        "resolutiondate",
+        "statuscategorychangedate",
+        DISCOVERED_IN_FIELD,
+    ]
+    results: list[CveJiraIssue] = []
+    next_page_token: str | None = None
+    try:
+        with httpx.Client(auth=(email, api_token), timeout=60.0) as client:
+            report("search", 0, 0)
+            total = _approximate_count(client, base_url, jql)
+            report("search", 0, total)
+            while True:
+                payload = {"jql": jql, "maxResults": 100, "fields": fields}
+                if next_page_token:
+                    payload["nextPageToken"] = next_page_token
+                response = client.post(f"{base_url}{SEARCH_PATH}", json=payload)
+                if response.status_code == 401:
+                    raise JiraClientError("Autenticazione Jira fallita: verifica email e API token in Configurazione")
+                if response.status_code == 400:
+                    raise JiraClientError(f"JQL non valida: {response.text}")
+                response.raise_for_status()
+                data = response.json()
+                for raw in data.get("issues", []):
+                    f = raw.get("fields") or {}
+                    summary = f.get("summary") or ""
+                    status = f.get("status") or {}
+                    category = (status.get("statusCategory") or {}).get("key")
+                    resolved = None
+                    if category == "done":
+                        resolved = f.get("resolutiondate") or f.get("statuscategorychangedate")
+                    discovered = f.get(DISCOVERED_IN_FIELD)
+                    if isinstance(discovered, list):
+                        discovered = ", ".join(v.get("name", "") for v in discovered if isinstance(v, dict))
+                    elif isinstance(discovered, dict):
+                        discovered = discovered.get("name")
+                    reporter = f.get("reporter") or {}
+                    is_cve = (
+                        reporter.get("accountId") == CVE_BUG_REPORTER_ACCOUNT_ID
+                        or reporter.get("emailAddress") == CVE_BUG_REPORTER_EMAIL
+                        or bool(_CVE_WORD_RE.search(summary))
+                    )
+                    created = f.get("created")
+                    updated = f.get("updated")
+                    results.append(
+                        CveJiraIssue(
+                            key=raw.get("key", ""),
+                            summary=summary,
+                            status=status.get("name"),
+                            status_category=category,
+                            severity=(f.get(CVE_SEVERITY_FIELD) or {}).get("value"),
+                            discovered_in=discovered or None,
+                            fix_versions=[v["name"] for v in (f.get("fixVersions") or []) if v.get("name")],
+                            labels=f.get("labels") or [],
+                            components=[c["name"] for c in (f.get("components") or []) if c.get("name")],
+                            assignee=(f.get("assignee") or {}).get("displayName"),
+                            reporter=reporter.get("displayName"),
+                            is_cve=is_cve,
+                            created=_parse_jira_datetime(created).date() if created else None,
+                            updated=_parse_jira_datetime(updated).astimezone(dt.timezone.utc).replace(tzinfo=None) if updated else None,
+                            resolved=_parse_jira_datetime(resolved).date() if resolved else None,
+                        )
+                    )
+                report("search", len(results), max(total, len(results)))
+                next_page_token = data.get("nextPageToken")
+                if not next_page_token or data.get("isLast", True):
+                    break
+    except httpx.HTTPError as exc:
+        raise JiraClientError(f"Errore di comunicazione con Jira: {exc}") from exc
+    return results
