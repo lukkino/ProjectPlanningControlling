@@ -14,7 +14,8 @@ foglio della propria review e quelli delle review precedenti:
   fase precedente (es. per l'Execution dall'ultimo Planning);
 - foglio della review: data in alto dalla fase dell'increment con lo stesso
   nome (data aggiornata) e Meeting Minutes dall'ultima versione dello stesso
-  documento.
+  documento; per la Deployment invece dal foglio Execution dell'ultima
+  Execution (MINUTES_FROM_PREVIOUS_PHASE).
 
 Si usa Excel via COM e non openpyxl: openpyxl scarta il logo
 nell'intestazione e i menu a tendina dei fogli di review, e non sa copiare
@@ -849,6 +850,12 @@ def _fill_deliverables(sheet, deliverables: list[dict]) -> None:
         by_index.pop(index)
 
 
+# Review le cui Meeting Minutes vengono dal foglio della review precedente
+# nell'ultimo documento della fase precedente (la Deployment dall'Execution),
+# non dall'ultima versione dello stesso documento.
+MINUTES_FROM_PREVIOUS_PHASE = frozenset({"deployment"})
+
+
 def generate_ppr_document(
     project: models.Project,
     doc_type: str,
@@ -929,7 +936,16 @@ def generate_ppr_document(
         review_date = _review_date(project, doc_type)
         if review_date is not None:
             _fill_date(base.Worksheets(config.sheet), review_date)
-        if previous_wb is not None and config.sheet in [ws.Name for ws in previous_wb.Worksheets]:
+        # Meeting Minutes: per la Deployment dal foglio Execution dell'ultima
+        # Execution (sono le ultime minute scritte); per le altre review, o se
+        # l'Execution ha ancora il segnaposto, dall'ultima versione dello
+        # stesso documento.
+        copied = False
+        if doc_type in MINUTES_FROM_PREVIOUS_PHASE and previous_phase is not None:
+            copied = _copy_minutes(
+                phase_wb.Worksheets(PPR_DOCUMENT_TYPES[PHASES[index - 1]].sheet), base.Worksheets(config.sheet)
+            )
+        if not copied and previous_wb is not None and config.sheet in [ws.Name for ws in previous_wb.Worksheets]:
             _copy_minutes(previous_wb.Worksheets(config.sheet), base.Worksheets(config.sheet))
 
         # Codice documento nel pie' di pagina a sinistra, sotto "MOD-PPR.1":

@@ -1,8 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
-import type { Project, Team } from '../api/types'
-import { countBacklogStats, countPlannedUnplannedDone, traditionalForecast } from '../lib/backlogStats'
+import type { BacklogItem, Project, Team } from '../api/types'
+import {
+  countBacklogStats,
+  countPlannedUnplannedDone,
+  countsForCodefreeze,
+  isDeveloped,
+  traditionalForecast,
+} from '../lib/backlogStats'
 import {
   dateStrToEpochDays,
   epochDaysToDate,
@@ -35,7 +41,15 @@ function todayIso(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-const epochToIso = (day: number | null) => (day === null ? null : epochDaysToDate(day).toISOString().slice(0, 10))
+// Giorno in cui un PBI ha smesso di contare tra i rimanenti: chiusura (Done)
+// o fine sviluppo (sviluppato, chiusura posticipata). null se ancora aperto
+// o senza data.
+function closedOn(i: BacklogItem): string | null {
+  const day = i.status === 'Done' ? i.actual_finish : isDeveloped(i) ? i.code_complete_on : null
+  return day ? day.slice(0, 10) : null
+}
+
+const epochToIso =(day: number | null) => (day === null ? null : epochDaysToDate(day).toISOString().slice(0, 10))
 const formatDateTime = (value: string) =>
   parseBackendDateTime(value).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 // Fatto oggi (ora locale)? Serve a proporre l'aggiornamento solo se i dati
@@ -70,6 +84,12 @@ export function NewSimulationModal({ project, onClose }: { project: Project; onC
   const [deadline, setDeadline] = useState<string>(project.code_freeze_date ?? '')
   const [updateIncrementDeadline, setUpdateIncrementDeadline] = useState(false)
   const deadlineChanged = (deadline || null) !== project.code_freeze_date
+  // Giorno da cui parte la simulazione: di default oggi; nel passato (es.
+  // l'inizio degli sviluppi) la riga si calcola com'era quel giorno.
+  const todayStr = todayIso()
+  const [startDate, setStartDate] = useState<string>(todayStr)
+  const start = startDate && startDate < todayStr ? startDate : todayStr
+  const backdated = start < todayStr
 
   const { data: phases } = useQuery({
     queryKey: ['phases', project.id],
@@ -101,7 +121,14 @@ export function NewSimulationModal({ project, onClose }: { project: Project; onC
 
   // Conteggi del backlog: come prima di questo popup.
   const items = backlogItems ?? []
-  const { remainingCount } = countBacklogStats(items)
+  const { remainingCount: remainingToday } = countBacklogStats(items)
+  // Con una partenza nel passato, i PBI chiusi da quel giorno in poi erano
+  // ancora da fare: tornano tra i rimanenti ed escono dai Done.
+  const closedSinceStart = backdated
+    ? items.filter((i) => countsForCodefreeze(i) && (closedOn(i) ?? '') >= start)
+    : []
+  const closedSinceKeys = new Set(closedSinceStart.map((i) => i.jira_key))
+  const remainingCount = remainingToday + closedSinceStart.length
   // Planned/Unplanned PBI Done: dalle JQL (dell'increment o predefinite,
   // come nel foglio Excel), altrimenti dalle label del backlog. Senza JQL il
   // backend risponde subito, senza chiamare Jira.
@@ -110,8 +137,8 @@ export function NewSimulationModal({ project, onClose }: { project: Project; onC
     queryFn: () => api.forecasting.doneCounts(project.id),
   })
   const byLabels = countPlannedUnplannedDone(items, project.dev_start_date)
-  const plannedKeys = doneJql.data?.planned.keys ?? byLabels.plannedKeys
-  const unplannedKeys = doneJql.data?.unplanned.keys ?? byLabels.unplannedKeys
+  const plannedKeys = (doneJql.data?.planned.keys ?? byLabels.plannedKeys).filter((k) => !closedSinceKeys.has(k))
+  const unplannedKeys = (doneJql.data?.unplanned.keys ?? byLabels.unplannedKeys).filter((k) => !closedSinceKeys.has(k))
   const done = { planned: plannedKeys.length, unplanned: unplannedKeys.length, plannedKeys, unplannedKeys }
   const doneSource = (part: 'planned' | 'unplanned') => {
     const source = doneJql.data?.[part].source
@@ -119,10 +146,12 @@ export function NewSimulationModal({ project, onClose }: { project: Project; onC
   }
   const traditionalForecastIso = traditionalForecast(items).date
 
-  const today = toEpochDays(new Date(`${todayIso()}T00:00:00Z`))
+  // Giorno di partenza (epoch): la finestra storica finisce il giorno prima,
+  // quindi con una partenza nel passato lo storico successivo non entra.
+  const startDay = toEpochDays(new Date(`${start}T00:00:00Z`))
   const history = useMemo(
-    () => (historyData ? buildHistory(historyData.points, options, today) : null),
-    [historyData, options, today],
+    () => (historyData ? buildHistory(historyData.points, options, startDay) : null),
+    [historyData, options, startDay],
   )
   const daysOff = useMemo(
     () =>
@@ -137,14 +166,14 @@ export function NewSimulationModal({ project, onClose }: { project: Project; onC
         ? forecastIncrement({
             samples: history.samples,
             remaining: remainingCount,
-            startDay: today,
+            startDay,
             deadlineDay: dateStrToEpochDays(deadline || null),
             iterations: DEFAULT_ITERATIONS,
             workingDaysOnly: options.workingDaysOnly,
             daysOff,
           })
         : null,
-    [history, remainingCount, today, deadline, options.workingDaysOnly, daysOff],
+    [history, remainingCount, startDay, deadline, options.workingDaysOnly, daysOff],
   )
 
   // Aggiornamenti da Jira scelti, uno dopo l'altro (ognuno col suo popup di
@@ -175,12 +204,13 @@ export function NewSimulationModal({ project, onClose }: { project: Project; onC
   const windowText = windowLabel(options)
   const coverage = coverageWarning(
     historyData,
-    epochDaysToDate(historyStartDay(options, dateStrToEpochDays(todayIso()) as number)).toISOString().slice(0, 10),
+    epochDaysToDate(historyStartDay(options, startDay)).toISOString().slice(0, 10),
   )
   const paramsNote =
     `Monte Carlo: ${TEAM_LABEL[team]} · ${options.issueTypes.join('+')}` +
     `${options.excludeCve ? ' (CVE esclusi)' : ''} · ${windowText}` +
-    `${options.workingDaysOnly ? ' · solo giorni lavorativi' : ''} · ${DEFAULT_ITERATIONS.toLocaleString('it-IT')} simulazioni`
+    `${options.workingDaysOnly ? ' · solo giorni lavorativi' : ''} · ${DEFAULT_ITERATIONS.toLocaleString('it-IT')} simulazioni` +
+    `${backdated ? ` · partenza dal ${formatIsoDate(start)}, calcolata il ${formatIsoDate(todayStr)}` : ''}`
 
   const create = useMutation({
     mutationFn: async () => {
@@ -195,7 +225,9 @@ export function NewSimulationModal({ project, onClose }: { project: Project; onC
       }
       return api.forecasting.create(project.id, {
         note: paramsNote,
-        simulation_date: todayIso(),
+        // Giorno di partenza: e' anche quello da cui si ricalcola se poi
+        // cambia la deadline della riga (forecastParams.recalcForDeadline).
+        simulation_date: start,
         pbi_remaining: remainingCount,
         pbi_done: done.planned + done.unplanned,
         planned_pbi_done: done.planned,
@@ -364,8 +396,31 @@ export function NewSimulationModal({ project, onClose }: { project: Project; onC
           <div className="error-banner">Aggiornamento non riuscito: {updateError ?? cycleTime.error}</div>
         )}
 
-        <h4 style={{ margin: '14px 0 6px' }}>2. Deadline</h4>
+        <h4 style={{ margin: '14px 0 6px' }}>2. Date</h4>
         <div className="sim-params" style={{ marginTop: 0 }}>
+          <label>
+            Inizio della simulazione{' '}
+            <DateInput value={startDate} max={todayStr} onChange={(value) => setStartDate(value ?? todayStr)} />
+            {backdated ? (
+              <button type="button" className="link-btn" onClick={() => setStartDate(todayStr)}>
+                oggi
+              </button>
+            ) : (
+              project.dev_start_date &&
+              project.dev_start_date < todayStr && (
+                <button type="button" className="link-btn" onClick={() => setStartDate(project.dev_start_date!)}>
+                  inizio sviluppi ({formatIsoDate(project.dev_start_date)})
+                </button>
+              )
+            )}
+          </label>
+          {backdated && (
+            <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+              La riga si calcola com'era il {formatIsoDate(start)}: i {closedSinceStart.length} PBI chiusi o sviluppati
+              da quel giorno tornano tra i rimanenti, e la finestra storica finisce il giorno prima. Restano invece quelli
+              di oggi lo scope, il Traditional Forecasting e i PBI Done senza data di chiusura.
+            </p>
+          )}
           <label>
             Code freeze deadline della simulazione{' '}
             <DateInput value={deadline} onChange={(value) => setDeadline(value ?? '')} />
@@ -405,7 +460,15 @@ export function NewSimulationModal({ project, onClose }: { project: Project; onC
             )}
             <div className="sim-preview">
               <span>#PBI Remaining</span>
-              <strong>{remainingCount}</strong>
+              <strong>
+                {remainingCount}
+                {backdated && (
+                  <span className="muted" style={{ fontWeight: 400 }}>
+                    {' '}
+                    (oggi {remainingToday} + {closedSinceStart.length} chiusi dal {formatIsoDate(start)})
+                  </span>
+                )}
+              </strong>
               <span>#PBI Done (Planned / Unplanned)</span>
               <strong>
                 {doneJql.isLoading ? (
