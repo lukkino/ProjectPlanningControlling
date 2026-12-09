@@ -118,6 +118,9 @@ export function CvePage() {
   const [minCvss, setMinCvss] = useState(0)
   const [discoveredIn, setDiscoveredIn] = useState('')
   const [fixVersion, setFixVersion] = useState<'' | 'with' | 'without'>('')
+  // Component scelto ('' = tutti, '-' = senza component). Filtra soltanto:
+  // l'ordinamento (anche quello per urgenza) resta quello attivo.
+  const [component, setComponent] = useState('')
   const [sort, setSort] = useState<Sort>({ key: 'created', desc: true })
   const [byUrgency, setByUrgency] = useState<boolean>(() => {
     try {
@@ -146,6 +149,7 @@ export function CvePage() {
         (minCvss === 0 || (cveScore(c) ?? 0) >= minCvss) &&
         (!discoveredIn || c.discovered_in === discoveredIn) &&
         (fixVersion === '' || (fixVersion === 'with') === c.fix_versions.length > 0) &&
+        (!component || (component === '-' ? c.components.length === 0 : c.components.includes(component))) &&
         words.every((w) => searchable(c).includes(w)),
     )
     .sort((a, b) => (byUrgency ? compareUrgency(a, b) : (sort.desc ? -1 : 1) * compare(a, b, sort.key)))
@@ -160,6 +164,10 @@ export function CvePage() {
   const discoveredOptions = countBy(all, (c) => c.discovered_in ?? '')
     .filter(([v]) => v)
     .sort((a, b) => a[0].localeCompare(b[0]))
+  const componentOptions = countBy(
+    all.flatMap((c) => (c.components.length ? c.components : ['-']).map((name) => ({ ...c, components: [name] }))),
+    (c) => c.components[0],
+  ).sort((a, b) => (a[0] === '-' ? 1 : b[0] === '-' ? -1 : a[0].localeCompare(b[0])))
   const open = visible.filter((c) => c.status_category !== 'done')
   const criticalOpen = open.filter((c) => (cveScore(c) ?? 0) >= 9).length
   const highOpen = open.filter((c) => {
@@ -167,7 +175,7 @@ export function CvePage() {
     return score >= 7 && score < 9
   }).length
   const filtered =
-    hiddenStatuses.size > 0 || hiddenSeverities.size > 0 || minCvss > 0 || !!discoveredIn || !!fixVersion || words.length > 0
+    hiddenStatuses.size > 0 || hiddenSeverities.size > 0 || minCvss > 0 || !!discoveredIn || !!fixVersion || !!component || words.length > 0
 
   // Clic su un'intestazione: ordina su quella colonna e spegne l'ordinamento
   // per urgenza (al primo clic non inverte, riparte dal verso di default).
@@ -202,6 +210,7 @@ export function CvePage() {
     setMinCvss(0)
     setDiscoveredIn('')
     setFixVersion('')
+    setComponent('')
   }
 
   return (
@@ -334,6 +343,23 @@ export function CvePage() {
               <option value="">tutte</option>
               <option value="with">con fix version</option>
               <option value="without">senza fix version</option>
+            </select>
+          </label>
+          <label className="cve-select">
+            Component
+            <select
+              value={component}
+              onChange={(e) => {
+                setComponent(e.target.value)
+                setShown(PAGE_SIZE)
+              }}
+            >
+              <option value="">tutti</option>
+              {componentOptions.map(([v, n]) => (
+                <option key={v} value={v}>
+                  {v === '-' ? 'senza component' : v} ({n})
+                </option>
+              ))}
             </select>
           </label>
           <label
