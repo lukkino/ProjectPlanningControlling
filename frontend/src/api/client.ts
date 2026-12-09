@@ -40,6 +40,8 @@ import type {
   DashboardSnapshotDetail,
   DashboardSnapshotSummary,
   DocumentRevisionMeta,
+  ImpactVersions,
+  RegressionAnalysisMeta,
   FolderStatus,
   ForecastSimulation,
   HoursCalculator,
@@ -635,11 +637,14 @@ export const api = {
     designInputCheck: (projectId: number, file: File) => checkWorkbook(projectId, 'design-input', file),
     userNeedsCheck: (projectId: number, file: File) => checkWorkbook(projectId, 'user-needs', file),
     regressionAnalysisMeta: (projectId: number) =>
-      request<DocumentRevisionMeta>(`/projects/${projectId}/documents/regression-analysis/meta`),
-    regressionAnalysis: (projectId: number, version: number, revisionText: string) =>
+      request<RegressionAnalysisMeta>(`/projects/${projectId}/documents/regression-analysis/meta`),
+    regressionAnalysis: (projectId: number, version: number, revisionText: string, impact?: ImpactVersions) =>
       downloadFile(`/projects/${projectId}/documents/regression-analysis`, {
         version: String(version),
         revision_text: revisionText,
+        ...(impact?.di_version != null ? { di_version: String(impact.di_version) } : {}),
+        ...(impact?.un_version != null ? { un_version: String(impact.un_version) } : {}),
+        ...(impact?.rr_version != null ? { rr_version: String(impact.rr_version) } : {}),
       }),
     // Release Notice: .docx dal template e corpo della mail (HTML) per Outlook.
     releaseNoticeMeta: (projectId: number) =>

@@ -243,6 +243,11 @@ class Project(Base):
     # finche' il progetto non ha mai generato un Release Report da qui.
     rr_last_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     rr_last_revision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Versioni di TIH-DI e TIH-UN prodotte dall'ultima esportazione fatta da
+    # questa app per l'increment: proposte nella colonna E (Impact on User
+    # Needs / DIR / MRS) della Regression Analysis.
+    di_last_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    un_last_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Segna un increment come "in corso" - possono essercene piu' di uno
     # contemporaneamente (es. per capire su quale backlog basare
     # l'ordinamento della colonna Next della Kanban Jira).

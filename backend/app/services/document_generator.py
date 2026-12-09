@@ -161,10 +161,36 @@ def get_regression_analysis_defaults(project: models.Project) -> tuple[int, str]
     propone sempre versione 1 e un testo composto dal Change Order
     corrente, senza bisogno di leggere uno stato precedente."""
     change_order = project.change_order_label or project.change_order_url or "N/D"
-    return 1, f"Regression Analysis for Change Order {change_order} for {project.name}"
+    return 1, f"Regression Analysis for Change Order {change_order} for increment {_increment_code(project)}"
 
 
-def generate_regression_analysis(project: models.Project, version: int, revision_text: str) -> tuple[bytes, str]:
+def _impact_on_user_needs(
+    item: models.BacklogItem, di_version: int | None, un_version: int | None, new_user_needs: set[str]
+) -> str | None:
+    """Colonna E (Impact on User Needs / DIR / MRS): per le Story la versione
+    di TIH-DI appena rilasciata e, se la Story e' figlia di una User Need
+    nuova di questo increment (Epic padre aggiunto in TIH-UN per questo
+    rilascio), anche quella di TIH-UN, su due righe come nel template. Per i
+    Bug "n.a."."""
+    if item.issue_type != "Story":
+        return "n.a."
+    lines = []
+    if di_version is not None:
+        lines.append(f"TIH-DI-PTBSYS.{di_version}")
+    if un_version is not None and item.parent_key in new_user_needs:
+        lines.append(f"TIH-UN-PTBSYS.{un_version}")
+    return "\n".join(lines) or None
+
+
+def generate_regression_analysis(
+    project: models.Project,
+    version: int,
+    revision_text: str,
+    di_version: int | None = None,
+    un_version: int | None = None,
+    new_user_needs: set[str] = frozenset(),
+    rr_version: int | None = None,
+) -> tuple[bytes, str]:
     wb = openpyxl.load_workbook(TEMPLATES_DIR / "regression_analysis_template.xlsx")
     cover = wb["Cover"]
 
@@ -216,7 +242,18 @@ def generate_regression_analysis(project: models.Project, version: int, revision
         reg.cell(row=row_idx, column=2, value=item.jira_key)
         reg.cell(row=row_idx, column=3, value=item.issue_type)
         reg.cell(row=row_idx, column=4, value=change_description)
-        reg.row_dimensions[row_idx].height = _estimate_row_height(change_description)
+        impact = _impact_on_user_needs(item, di_version, un_version, new_user_needs)
+        reg.cell(row=row_idx, column=5, value=impact)
+        # Colonna F (Impact on MDS / SRS / FRS / HRS): sempre "No Impact".
+        reg.cell(row=row_idx, column=6, value="No Impact")
+        # Colonna H (Impact on Software / Firmware / Devices Configuration):
+        # "No Impact" per le Story, il Release Report per i Bug.
+        if item.issue_type == "Story":
+            reg.cell(row=row_idx, column=8, value="No Impact")
+        elif rr_version is not None:
+            reg.cell(row=row_idx, column=8, value=f"{RELEASE_REPORT_CODE}.{rr_version}")
+        # Altezza calcolata su tutte le colonne (D descrizione, E su due righe DI/UN, ...).
+        _fit_row_height(reg, row_idx, 12)
 
     # Righe del template rimaste vuote dopo l'ultimo item: eliminate del
     # tutto (non solo svuotate), cosi' la tabella finisce dove finiscono i
@@ -255,8 +292,10 @@ RR_LINE_HEIGHT_PT = 18.0
 RR_ROW_PADDING_PT = 4.0
 
 
-def _wrapped_lines(text: str, width: float) -> int:
-    chars_per_line = max(1, int(width * RR_CHARS_PER_WIDTH_UNIT))
+def _wrapped_lines(text: str, width: float, font_size: float = 11.0) -> int:
+    # Caratteri per riga proporzionali alla larghezza e inversamente alla
+    # dimensione del carattere (taratura fatta su Montserrat 11).
+    chars_per_line = max(1, int(width * RR_CHARS_PER_WIDTH_UNIT * 11.0 / font_size))
     lines = 0
     for segment in str(text).split("\n"):
         # A capo per parole, come fa Excel: una parola che non sta va sulla riga dopo.
@@ -279,7 +318,6 @@ def _style_release_report_row(ws, row: int) -> None:
     """Montserrat 11, centrato in verticale, a capo automatico, bordi sottili
     su tutti i lati; altezza riga calcolata sul testo piu' lungo (in righe
     a capo) della riga, senza toccare la larghezza delle colonne."""
-    max_lines = 1
     for col in range(1, RR_COLUMNS + 1):
         cell = ws.cell(row=row, column=col)
         cell.font = copy(RR_FONT)
@@ -289,11 +327,23 @@ def _style_release_report_row(ws, row: int) -> None:
             vertical="center",
             wrap_text=True,
         )
-        if cell.value not in (None, ""):
-            width = ws.column_dimensions[get_column_letter(col)].width or 8.43
-            max_lines = max(max_lines, _wrapped_lines(cell.value, width))
-    height = max_lines * RR_LINE_HEIGHT_PT + RR_ROW_PADDING_PT
-    ws.row_dimensions[row].height = max(MIN_ROW_HEIGHT, min(MAX_ROW_HEIGHT, height))
+    _fit_row_height(ws, row, RR_COLUMNS)
+
+
+def _fit_row_height(ws, row: int, max_col: int) -> None:
+    """Altezza riga sufficiente a mostrare tutto il testo della cella piu'
+    "alta" (righe a capo secondo la larghezza della colonna e la dimensione
+    del carattere di ogni cella), senza toccare la larghezza delle colonne."""
+    height = MIN_ROW_HEIGHT
+    for col in range(1, max_col + 1):
+        cell = ws.cell(row=row, column=col)
+        if cell.value in (None, ""):
+            continue
+        size = float(cell.font.sz or 11)
+        width = ws.column_dimensions[get_column_letter(col)].width or 8.43
+        lines = _wrapped_lines(cell.value, width, size)
+        height = max(height, lines * RR_LINE_HEIGHT_PT * size / 11.0 + RR_ROW_PADDING_PT)
+    ws.row_dimensions[row].height = min(MAX_ROW_HEIGHT, height)
 
 
 def _fix_version_label(version: str | None, labels: str | None) -> str:

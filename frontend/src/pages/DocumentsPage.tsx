@@ -4,6 +4,8 @@ import { api, saveBlob, type WorkbookDocument, type WorkbookExportResult } from 
 import type {
   BacklogItem,
   DocumentRevisionMeta,
+  ImpactVersions,
+  RegressionAnalysisMeta,
   ImplementedByTask,
   IncrementRequirement,
   PprCandidate,
@@ -106,7 +108,7 @@ function DocumentDownloadButton({
   projectId: number
   label: string
   loadMeta: () => Promise<DocumentRevisionMeta>
-  download: (version: number, revisionText: string) => Promise<{ blob: Blob; filename: string }>
+  download: (version: number, revisionText: string, impact: ImpactVersions) => Promise<{ blob: Blob; filename: string }>
   // Versione da scegliere sempre a mano (campo vuoto, obbligatorio): la
   // proposta del backend compare solo come suggerimento sotto al campo.
   askVersion?: boolean
@@ -118,10 +120,30 @@ function DocumentDownloadButton({
   const [suggestedVersion, setSuggestedVersion] = useState<number | null>(null)
   const versionNumber = Number(version)
   const versionValid = version.trim() !== '' && Number.isInteger(versionNumber) && versionNumber >= 1
+  // Solo Regression Analysis: versioni di TIH-DI e TIH-UN per la colonna E.
+  const [impactMeta, setImpactMeta] = useState<RegressionAnalysisMeta | null>(null)
+  const [diVersion, setDiVersion] = useState('')
+  const [unVersion, setUnVersion] = useState('')
+  // Versione del Release Report per la colonna H dei Bug: sempre chiesta
+  // (campo vuoto), obbligatoria se ci sono Bug in scope.
+  const [rrVersion, setRrVersion] = useState('')
+  const toVersion = (value: string) => {
+    const n = Number(value)
+    return value.trim() !== '' && Number.isInteger(n) && n >= 1 ? n : null
+  }
 
   const prepare = useMutation({
     mutationFn: loadMeta,
     onSuccess: (meta) => {
+      if ('di_version' in meta) {
+        const impact = meta as RegressionAnalysisMeta
+        setImpactMeta(impact)
+        setDiVersion(impact.di_version != null ? String(impact.di_version) : '')
+        setUnVersion(impact.un_version != null ? String(impact.un_version) : '')
+        setRrVersion('')
+      } else {
+        setImpactMeta(null)
+      }
       setSuggestedVersion(meta.next_version)
       setVersion(askVersion ? '' : String(meta.next_version))
       setRevisionText(meta.last_revision_text)
@@ -130,7 +152,14 @@ function DocumentDownloadButton({
   })
 
   const confirm = useMutation({
-    mutationFn: async () => delivery.deliver([await download(Number(version) || 1, revisionText)]),
+    mutationFn: async () =>
+      delivery.deliver([
+        await download(Number(version) || 1, revisionText, {
+          di_version: toVersion(diVersion),
+          un_version: toVersion(unVersion),
+          rr_version: toVersion(rrVersion),
+        }),
+      ]),
     onSuccess: () => setOpen(false),
   })
 
@@ -173,6 +202,63 @@ function DocumentDownloadButton({
               <label>Descrizione revisione</label>
               <textarea rows={3} value={revisionText} onChange={(e) => setRevisionText(e.target.value)} />
             </div>
+            {impactMeta && (
+              <>
+                <h4 style={{ marginBottom: 4 }}>Colonna E · Impact on User Needs / DIR / MRS</h4>
+                <div className="form-row">
+                  <label>Versione TIH-DI-PTBSYS</label>
+                  <input type="number" min={1} value={diVersion} placeholder="non indicata" onChange={(e) => setDiVersion(e.target.value)} />
+                </div>
+                <p className="muted" style={{ marginTop: -4 }}>
+                  Su ogni Story (sui Bug "n.a."). Proposta dall&apos;ultima esportazione del Design Input fatta da qui, altrimenti dai file
+                  nella cartella review.
+                </p>
+                <div className="form-row">
+                  <label>Versione TIH-UN-PTBSYS</label>
+                  <input type="number" min={1} value={unVersion} placeholder="non indicata" onChange={(e) => setUnVersion(e.target.value)} />
+                </div>
+                <p className="muted" style={{ marginTop: -4 }}>
+                  {impactMeta.user_needs_error ? (
+                    <>Jira non raggiungibile, non so quali User Need sono nuove: {impactMeta.user_needs_error}</>
+                  ) : impactMeta.new_user_needs.length === 0 ? (
+                    <>Nessuna User Need nuova per questo increment: TIH-UN non comparirà.</>
+                  ) : (
+                    <>
+                      User Need nuove dell&apos;increment: {impactMeta.new_user_needs.join(', ')}. TIH-UN va solo sulle Story figlie:{' '}
+                      {impactMeta.stories_with_new_user_needs.join(', ') || 'nessuna in scope'}.
+                    </>
+                  )}
+                </p>
+                <h4 style={{ marginBottom: 4 }}>Colonna H · Impact on Software / Firmware / Devices Configuration</h4>
+                {impactMeta.bug_count > 0 ? (
+                  <>
+                    <div className="form-row">
+                      <label>Versione TIH-RR-PTBSYS</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={rrVersion}
+                        placeholder="obbligatoria"
+                        onChange={(e) => setRrVersion(e.target.value)}
+                      />
+                    </div>
+                    <p className="muted" style={{ marginTop: -4 }}>
+                      Che versione del Release Report devo mettere sui {impactMeta.bug_count} Bug? Sulle Story va &quot;No Impact&quot;.
+                      {impactMeta.rr_last_version != null && impactMeta.rr_last_version > 0 && (
+                        <>
+                          {' '}L&apos;ultima generata è la {impactMeta.rr_last_version}:{' '}
+                          <button type="button" className="link-btn" onClick={() => setRrVersion(String(impactMeta.rr_last_version))}>
+                            usa la {impactMeta.rr_last_version}
+                          </button>
+                        </>
+                      )}
+                    </p>
+                  </>
+                ) : (
+                  <p className="muted">Nessun Bug in scope: sulle Story va &quot;No Impact&quot;.</p>
+                )}
+              </>
+            )}
             {confirm.isError && <div className="error-banner">{(confirm.error as Error).message}</div>}
             <div className="form-actions">
               <button className="btn" onClick={close} disabled={confirm.isPending}>
@@ -181,7 +267,11 @@ function DocumentDownloadButton({
               <button
                 className="btn btn-primary"
                 onClick={() => confirm.mutate()}
-                disabled={confirm.isPending || (askVersion && !versionValid)}
+                disabled={
+                  confirm.isPending ||
+                  (askVersion && !versionValid) ||
+                  (!!impactMeta && impactMeta.bug_count > 0 && toVersion(rrVersion) === null)
+                }
               >
                 {confirm.isPending ? 'Generazione…' : delivery.inFolder ? 'Genera e salva' : 'Genera e scarica'}
               </button>
@@ -218,6 +308,9 @@ const REGRESSION_ANALYSIS_INFO: DocumentInfo = {
         'Colonna A: nome del Change Order configurato in questa pagina.',
         'Colonne B e C: ID Jira e tipo (Story o Bug).',
         'Colonna D: per le Story la description di Jira (il summary se è vuota); per i Bug il campo Jira "Change Description", oppure "n.a." se non è compilato.',
+        'Colonna E: per le Story la versione di TIH-DI-PTBSYS indicata nel popup e, sotto, quella di TIH-UN-PTBSYS se la Story è figlia (Epic padre) di una User Need nuova dell\'increment, cioè un Epic con Epic Category "UN" e la fix version dell\'increment, letto da Jira. Per i Bug "n.a.".',
+        'Colonna F: sempre "No Impact".',
+        'Colonna H: "No Impact" per le Story; per i Bug TIH-RR-PTBSYS.<versione>, con la versione del Release Report chiesta nel popup (obbligatoria se ci sono Bug).',
         'Le altre colonne restano vuote. Le righe di esempio del template vengono eliminate.',
       ],
     },
@@ -2226,7 +2319,9 @@ export function DocumentsPage() {
                     projectId={project.id}
                     label="Regression Analysis"
                     loadMeta={() => api.documents.regressionAnalysisMeta(project.id)}
-                    download={(version, revisionText) => api.documents.regressionAnalysis(project.id, version, revisionText)}
+                    download={(version, revisionText, impact) =>
+                      api.documents.regressionAnalysis(project.id, version, revisionText, impact)
+                    }
                   />
                   <DocumentInfoButton label="Regression Analysis" info={REGRESSION_ANALYSIS_INFO} />
                 </span>

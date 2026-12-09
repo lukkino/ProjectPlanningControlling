@@ -74,11 +74,64 @@ def _resolve(
     )
 
 
-@router.get("/api/projects/{project_id}/documents/regression-analysis/meta", response_model=schemas.DocumentRevisionMeta)
+def _latest_folder_version(project: models.Project, document: str) -> int | None:
+    """Versione piu' alta di TIH-DI o TIH-UN tra i file nella cartella review
+    dell'increment (None senza cartella o senza file leggibili)."""
+    sheet_name, prefix = WORKBOOK_DOCUMENTS[document]
+    folder = existing_folder(project.review_documents_folder)
+    if folder is None:
+        return None
+    versions = []
+    for path in folder.iterdir():
+        if path.is_file() and path.suffix.lower() == ".xlsx" and path.name.lower().startswith(prefix.lower()):
+            try:
+                version = inspect_workbook(path.read_bytes(), sheet_name)[0]
+            except (DesignInputError, OSError):
+                continue
+            if version is not None:
+                versions.append(version)
+    return max(versions, default=None)
+
+
+def _new_user_needs(db: Session, project: models.Project) -> set[str]:
+    """User Need nuove di questo increment: gli Epic con Epic Category "UN" e
+    la sua fix version, cioe' quelli che l'esportazione aggiunge a TIH-UN."""
+    own, _, _ = _increment_requirements(db, project, "Epic")
+    return {issue["key"] for issue in own}
+
+
+def _stories_with(project: models.Project, user_needs: set[str]) -> list[str]:
+    return [
+        item.jira_key
+        for item in project.backlog_items
+        if item.in_scope and item.issue_type == "Story" and item.parent_key in user_needs
+    ]
+
+
+@router.get("/api/projects/{project_id}/documents/regression-analysis/meta", response_model=schemas.RegressionAnalysisMeta)
 def regression_analysis_meta(project_id: int, db: Session = Depends(get_db)):
+    """Valori proposti per il popup: versione e testo di revisione, versioni
+    di TIH-DI e TIH-UN per la colonna E (dall'ultima esportazione fatta da
+    qui, altrimenti dai file nella cartella review) e le Story figlie di una
+    User Need nuova dell'increment."""
     project = _get_project_or_404(db, project_id)
     next_version, last_revision_text = get_regression_analysis_defaults(project)
-    return schemas.DocumentRevisionMeta(next_version=next_version, last_revision_text=last_revision_text)
+    meta = schemas.RegressionAnalysisMeta(
+        next_version=next_version,
+        last_revision_text=last_revision_text,
+        di_version=project.di_last_version or _latest_folder_version(project, "design-input"),
+        un_version=project.un_last_version or _latest_folder_version(project, "user-needs"),
+        rr_last_version=_release_report_defaults(db, project)[0] - 1,
+        bug_count=sum(1 for i in project.backlog_items if i.in_scope and i.issue_type == "Bug"),
+    )
+    try:
+        new_user_needs = _new_user_needs(db, project)
+    except HTTPException as exc:
+        meta.user_needs_error = str(exc.detail)
+    else:
+        meta.new_user_needs = sorted(new_user_needs)
+        meta.stories_with_new_user_needs = _stories_with(project, new_user_needs)
+    return meta
 
 
 @router.get("/api/projects/{project_id}/documents/regression-analysis")
@@ -86,11 +139,24 @@ def download_regression_analysis(
     project_id: int,
     version: int | None = Query(None),
     revision_text: str | None = Query(None),
+    di_version: int | None = Query(None),
+    un_version: int | None = Query(None),
+    rr_version: int | None = Query(None),
     db: Session = Depends(get_db),
 ):
+    """Colonna H dei Bug: TIH-RR-PTBSYS.<rr_version>, obbligatoria se ci sono
+    Bug in scope. Colonna E: TIH-DI.<di_version> su ogni Story e, per le Story figlie di
+    una User Need nuova dell'increment (letta da Jira), anche
+    TIH-UN.<un_version>."""
     project = _get_project_or_404(db, project_id)
+    has_bugs = any(i.in_scope and i.issue_type == "Bug" for i in project.backlog_items)
+    if has_bugs and (rr_version is None or rr_version < 1):
+        raise HTTPException(status_code=400, detail="Indica la versione del Release Report (TIH-RR-PTBSYS) per la colonna H dei Bug")
     resolved_version, resolved_text = _resolve(version, revision_text, get_regression_analysis_defaults(project))
-    content, filename_stem = generate_regression_analysis(project, resolved_version, resolved_text)
+    new_user_needs = _new_user_needs(db, project) if un_version is not None else set()
+    content, filename_stem = generate_regression_analysis(
+        project, resolved_version, resolved_text, di_version, un_version, new_user_needs, rr_version
+    )
     return _xlsx_response(content, filename_stem)
 
 
@@ -415,6 +481,9 @@ def add_stories_to_design_input(
 
     response = _xlsx_response(result.content, _export_stem("design-input", filename, result.version, project))
     _set_export_headers(response, "X-Stories", result, excluded)
+    if result.version is not None:
+        project.di_last_version = result.version
+        db.commit()
     return response
 
 
@@ -481,6 +550,9 @@ def add_user_needs_to_document(
 
     response = _xlsx_response(result.content, _export_stem("user-needs", filename, result.version, project))
     _set_export_headers(response, "X-User-Needs", result, excluded)
+    if result.version is not None:
+        project.un_last_version = result.version
+        db.commit()
     return response
 
 

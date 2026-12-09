@@ -560,6 +560,20 @@ export type DocumentRevisionMeta = {
   last_revision_text: string
 }
 
+// Popup della Regression Analysis: versioni di TIH-DI e TIH-UN per la
+// colonna E e Story figlie di una User Need nuova dell'increment.
+export type RegressionAnalysisMeta = DocumentRevisionMeta & {
+  di_version: number | null
+  un_version: number | null
+  new_user_needs: string[]
+  stories_with_new_user_needs: string[]
+  user_needs_error: string | null
+  rr_last_version: number | null
+  bug_count: number
+}
+
+export type ImpactVersions = { di_version: number | null; un_version: number | null; rr_version: number | null }
+
 export type ReleaseComponent = {
   id: number
   pn: string | null

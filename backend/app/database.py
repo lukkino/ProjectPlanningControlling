@@ -572,6 +572,8 @@ def run_budget_migrations() -> None:
             ("scope_frozen_at", "DATETIME"),
             ("scope_frozen_by", "VARCHAR(255)"),
             ("scope_baseline", "TEXT"),
+            ("di_last_version", "INTEGER"),
+            ("un_last_version", "INTEGER"),
         ],
         "increment_resource_types": [("department", "VARCHAR(16)"), ("company", "VARCHAR(8) DEFAULT 'SpA'")],
         "increment_team_members": [("company", "VARCHAR(8) DEFAULT 'SpA'"), ("fte_percent", "FLOAT DEFAULT 100")],

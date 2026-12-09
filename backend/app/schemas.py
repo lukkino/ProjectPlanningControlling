@@ -1100,6 +1100,23 @@ class PprReviewDeliverable(BaseModel):
     owner: str | None = None  # dal Task Guideline, None se non trovato
 
 
+class RegressionAnalysisMeta(DocumentRevisionMeta):
+    """Popup della Regression Analysis: anche le versioni di TIH-DI e TIH-UN
+    da scrivere in colonna E (None se non note) e le Story in scope che sono
+    figlie di una User Need nuova di questo increment (solo queste riportano
+    anche TIH-UN). user_needs_error: Jira non raggiungibile."""
+
+    di_version: int | None = None
+    un_version: int | None = None
+    new_user_needs: list[str] = []
+    stories_with_new_user_needs: list[str] = []
+    user_needs_error: str | None = None
+    # Colonna H dei Bug: versione del Release Report, sempre chiesta
+    # all'utente; qui solo l'ultima generata (suggerimento) e quanti Bug ci sono.
+    rr_last_version: int | None = None
+    bug_count: int = 0
+
+
 class PprDocumentMeta(DocumentRevisionMeta):
     deliverables: list[PprDeliverable]
 
