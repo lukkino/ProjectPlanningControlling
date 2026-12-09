@@ -94,12 +94,26 @@ def download_regression_analysis(
     return _xlsx_response(content, filename_stem)
 
 
+def _release_report_defaults(db: Session, project: models.Project) -> tuple[int, str]:
+    """Il Release Report e' un unico documento di sistema (TIH-RR-PTBSYS),
+    non uno per progetto: la versione proposta parte dall'ultima generata
+    con uno qualunque dei progetti dello stesso utente, non solo da questo."""
+    latest = (
+        db.query(models.Project)
+        .filter(models.Project.owner_id == project.owner_id, models.Project.rr_last_version.is_not(None))
+        .order_by(models.Project.rr_last_version.desc())
+        .first()
+    )
+    return get_release_report_defaults(latest or project)
+
+
 @router.get("/api/projects/{project_id}/documents/release-report/meta", response_model=schemas.DocumentRevisionMeta)
 def release_report_meta(project_id: int, db: Session = Depends(get_db)):
-    """Valori proposti (modificabili) per il popup di generazione: prossima
-    versione (ultima usata + 1) e testo di revisione (ultimo usato)."""
+    """Valori di riferimento per il popup di generazione: prossima versione
+    (ultima usata + 1, mostrata solo come suggerimento: l'utente deve
+    sceglierla) e testo di revisione (ultimo usato)."""
     project = _get_project_or_404(db, project_id)
-    next_version, last_revision_text = get_release_report_defaults(project)
+    next_version, last_revision_text = _release_report_defaults(db, project)
     return schemas.DocumentRevisionMeta(next_version=next_version, last_revision_text=last_revision_text)
 
 
@@ -111,7 +125,11 @@ def download_release_report(
     db: Session = Depends(get_db),
 ):
     project = _get_project_or_404(db, project_id)
-    resolved_version, resolved_text = _resolve(version, revision_text, get_release_report_defaults(project))
+    # La versione va sempre scelta esplicitamente dall'utente nel popup:
+    # niente fallback automatico, il file viene salvato con quel numero.
+    if version is None or version < 1:
+        raise HTTPException(status_code=400, detail="Indica la versione del Release Report da generare")
+    resolved_version, resolved_text = _resolve(version, revision_text, _release_report_defaults(db, project))
 
     content, filename_stem = generate_release_report(project, resolved_version, resolved_text)
 

@@ -101,21 +101,29 @@ function DocumentDownloadButton({
   label,
   loadMeta,
   download,
+  askVersion = false,
 }: {
   projectId: number
   label: string
   loadMeta: () => Promise<DocumentRevisionMeta>
   download: (version: number, revisionText: string) => Promise<{ blob: Blob; filename: string }>
+  // Versione da scegliere sempre a mano (campo vuoto, obbligatorio): la
+  // proposta del backend compare solo come suggerimento sotto al campo.
+  askVersion?: boolean
 }) {
   const delivery = useReviewDelivery(projectId)
   const [open, setOpen] = useState(false)
   const [version, setVersion] = useState('')
   const [revisionText, setRevisionText] = useState('')
+  const [suggestedVersion, setSuggestedVersion] = useState<number | null>(null)
+  const versionNumber = Number(version)
+  const versionValid = version.trim() !== '' && Number.isInteger(versionNumber) && versionNumber >= 1
 
   const prepare = useMutation({
     mutationFn: loadMeta,
     onSuccess: (meta) => {
-      setVersion(String(meta.next_version))
+      setSuggestedVersion(meta.next_version)
+      setVersion(askVersion ? '' : String(meta.next_version))
       setRevisionText(meta.last_revision_text)
       setOpen(true)
     },
@@ -144,8 +152,23 @@ function DocumentDownloadButton({
             <h3 style={{ marginTop: 0 }}>{label}</h3>
             <div className="form-row">
               <label>Versione</label>
-              <input type="number" value={version} onChange={(e) => setVersion(e.target.value)} />
+              <input
+                type="number"
+                min={1}
+                value={version}
+                autoFocus={askVersion}
+                placeholder={askVersion ? 'obbligatoria' : undefined}
+                onChange={(e) => setVersion(e.target.value)}
+              />
             </div>
+            {askVersion && suggestedVersion !== null && (
+              <p className="muted" style={{ marginTop: -4 }}>
+                Che versione deve essere? L&apos;ultima generata è la {suggestedVersion - 1}:{' '}
+                <button type="button" className="link-btn" onClick={() => setVersion(String(suggestedVersion))}>
+                  usa la {suggestedVersion}
+                </button>
+              </p>
+            )}
             <div className="form-row">
               <label>Descrizione revisione</label>
               <textarea rows={3} value={revisionText} onChange={(e) => setRevisionText(e.target.value)} />
@@ -155,7 +178,11 @@ function DocumentDownloadButton({
               <button className="btn" onClick={close} disabled={confirm.isPending}>
                 Annulla
               </button>
-              <button className="btn btn-primary" onClick={() => confirm.mutate()} disabled={confirm.isPending}>
+              <button
+                className="btn btn-primary"
+                onClick={() => confirm.mutate()}
+                disabled={confirm.isPending || (askVersion && !versionValid)}
+              >
                 {confirm.isPending ? 'Generazione…' : delivery.inFolder ? 'Genera e salva' : 'Genera e scarica'}
               </button>
             </div>
@@ -213,7 +240,7 @@ const RELEASE_REPORT_INFO: DocumentInfo = {
       points: [
         'Titolo: "RELEASE REPORT", ProTube System, codice dell\'increment.',
         'Revision history: viene aggiunta una riga in fondo con versione e descrizione inserite nel popup e il Project Manager come autore.',
-        'Il popup propone la versione successiva all\'ultima generata da qui e l\'ultima descrizione usata; la prima volta li prende dall\'ultima riga del template.',
+        'Il popup chiede sempre la versione (campo vuoto, obbligatorio) e suggerisce la successiva all\'ultima generata da qui con un qualunque increment; propone l\'ultima descrizione usata. La prima volta li prende dall\'ultima riga del template.',
       ],
     },
     {
@@ -2208,6 +2235,7 @@ export function DocumentsPage() {
                     projectId={project.id}
                     label="Release Report"
                     loadMeta={() => api.documents.releaseReportMeta(project.id)}
+                    askVersion
                     download={(version, revisionText) => api.documents.releaseReport(project.id, version, revisionText)}
                   />
                   <DocumentInfoButton label="Release Report" info={RELEASE_REPORT_INFO} />

@@ -10,6 +10,8 @@ from io import BytesIO
 from pathlib import Path
 
 import openpyxl
+from openpyxl.styles import Alignment, Border, Font, Side
+from openpyxl.utils import get_column_letter
 
 from app import models
 
@@ -233,6 +235,67 @@ def generate_regression_analysis(project: models.Project, version: int, revision
     return buffer.getvalue(), document_id
 
 
+# Stile uniforme delle righe dati del Release Report: nel template solo le
+# prime ~30 righe sono formattate (le altre sono Calibri senza bordi), quindi
+# ogni riga scritta riceve lo stesso stile esplicito invece di ereditare
+# quello della riga del template su cui capita.
+RR_COLUMNS = 9
+RR_FONT = Font(name="Montserrat", size=11)
+_RR_SIDE = Side(style="thin")
+RR_BORDER = Border(left=_RR_SIDE, right=_RR_SIDE, top=_RR_SIDE, bottom=_RR_SIDE)
+# Colonne testuali allineate a sinistra (Text, Problem Cause, Change
+# Description, Components, Fix Version + Label); le altre centrate, come
+# nelle righe formattate del template.
+RR_LEFT_COLUMNS = {3, 4, 5, 6, 7}
+# Montserrat 11 e' piu' largo del carattere standard: ~0.8 caratteri per
+# unita' di larghezza colonna, 18 pt per riga di testo (tarati sull'AutoFit
+# di Excel con i dati reali: nessuna riga risulta troppo bassa).
+RR_CHARS_PER_WIDTH_UNIT = 0.8
+RR_LINE_HEIGHT_PT = 18.0
+RR_ROW_PADDING_PT = 4.0
+
+
+def _wrapped_lines(text: str, width: float) -> int:
+    chars_per_line = max(1, int(width * RR_CHARS_PER_WIDTH_UNIT))
+    lines = 0
+    for segment in str(text).split("\n"):
+        # A capo per parole, come fa Excel: una parola che non sta va sulla riga dopo.
+        current = 0
+        seg_lines = 1
+        for word in segment.split(" "):
+            length = len(word)
+            if current and current + 1 + length > chars_per_line:
+                seg_lines += 1
+                current = 0
+            if length > chars_per_line:
+                seg_lines += length // chars_per_line
+                length %= chars_per_line
+            current += (1 if current else 0) + length
+        lines += seg_lines
+    return lines
+
+
+def _style_release_report_row(ws, row: int) -> None:
+    """Montserrat 11, centrato in verticale, a capo automatico, bordi sottili
+    su tutti i lati; altezza riga calcolata sul testo piu' lungo (in righe
+    a capo) della riga, senza toccare la larghezza delle colonne."""
+    max_lines = 1
+    for col in range(1, RR_COLUMNS + 1):
+        cell = ws.cell(row=row, column=col)
+        cell.font = copy(RR_FONT)
+        cell.border = copy(RR_BORDER)
+        cell.alignment = Alignment(
+            horizontal="left" if col in RR_LEFT_COLUMNS else "center",
+            vertical="center",
+            wrap_text=True,
+        )
+        if cell.value not in (None, ""):
+            width = ws.column_dimensions[get_column_letter(col)].width or 8.43
+            max_lines = max(max_lines, _wrapped_lines(cell.value, width))
+    height = max_lines * RR_LINE_HEIGHT_PT + RR_ROW_PADDING_PT
+    ws.row_dimensions[row].height = max(MIN_ROW_HEIGHT, min(MAX_ROW_HEIGHT, height))
+
+
 def _fix_version_label(version: str | None, labels: str | None) -> str:
     """Colonna "Fix Version + Label" del Release Report, stesso formato
     osservato nel template originale (es. "Version: PTBSYS-03-002, Labels:
@@ -299,8 +362,6 @@ def generate_release_report(project: models.Project, version: int, revision_text
 
     row_idx = 4
     for bug in bugs:
-        if row_idx > original_last_row:
-            _copy_row_style(report, 4, row_idx, max_col=9)
         change_description = bug.change_description or "n.a."
         report.cell(row=row_idx, column=1, value="Bug")
         report.cell(row=row_idx, column=2, value=bug.jira_key)
@@ -311,12 +372,10 @@ def generate_release_report(project: models.Project, version: int, revision_text
         report.cell(row=row_idx, column=7, value=_fix_version_label(increment, bug.labels))
         report.cell(row=row_idx, column=8, value="n.a.")
         report.cell(row=row_idx, column=9, value="n.a.")
-        report.row_dimensions[row_idx].height = _estimate_row_height(change_description)
+        _style_release_report_row(report, row_idx)
         row_idx += 1
 
     for parent, task in task_rows:
-        if row_idx > original_last_row:
-            _copy_row_style(report, 4, row_idx, max_col=9)
         report.cell(row=row_idx, column=1, value="Task")
         report.cell(row=row_idx, column=2, value=task.get("key"))
         report.cell(row=row_idx, column=3, value=task.get("summary") or "")
@@ -326,6 +385,7 @@ def generate_release_report(project: models.Project, version: int, revision_text
         report.cell(row=row_idx, column=7, value=_fix_version_label(task.get("fix_version"), task.get("labels")))
         report.cell(row=row_idx, column=8, value="n.a.")
         report.cell(row=row_idx, column=9, value=parent.jira_key)
+        _style_release_report_row(report, row_idx)
         row_idx += 1
 
     # Righe del template rimaste vuote dopo l'ultimo item: eliminate del
