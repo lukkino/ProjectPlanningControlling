@@ -2429,6 +2429,11 @@ function GanttBarPopup({ hover }: { hover: GanttHover }) {
       <div className="gantt-popup-title">
         {project.code} <span className="muted">· {project.name}</span>
       </div>
+      {project.status && (
+        <div style={{ fontSize: 12, margin: '2px 0 4px' }}>
+          Fase attuale: <b>{project.status}</b>
+        </div>
+      )}
       <div className="gantt-popup-dates">
         <span>
           Inizio <b>{date(project.start_date)}</b>
@@ -2912,6 +2917,13 @@ export function OverviewDashboardPage() {
                         }}
                       >
                         {project.name}
+                        {/* Fase in cui si trova l'increment (Stato increment). */}
+                        {project.status && (
+                          <span style={{ fontWeight: 400, opacity: 0.85 }} title={`Fase attuale: ${project.status}`}>
+                            {' · '}
+                            {project.status}
+                          </span>
+                        )}
                       </span>
                     </div>
                   )}

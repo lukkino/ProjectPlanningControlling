@@ -643,6 +643,35 @@ def seed_hours_costs() -> None:
             )
 
 
+
+# Nomi della prima fase di un increment, usati come Stato increment prima che
+# l'utente rinominasse la fase (es. "Project start" -> "Increment Start").
+_START_PHASE_ALIASES = {"kick-off", "project start", "increment start"}
+
+
+def align_project_status_with_phases() -> None:
+    """Lo Stato increment e' il nome di una fase: se non corrisponde piu' a
+    nessuna fase dell'increment perche' la fase e' stata rinominata, usa il
+    nome attuale (stesso nome con maiuscole diverse, oppure la prima fase se
+    lo stato era un nome di inizio come Kick-off / Project start)."""
+    with engine.begin() as conn:
+        projects = conn.execute(text("SELECT id, status FROM projects")).fetchall()
+        for project_id, status in projects:
+            phases = conn.execute(
+                text('SELECT name FROM phases WHERE project_id = :p ORDER BY "order", id'), {"p": project_id}
+            ).scalars().all()
+            if not phases or not status or status in phases:
+                continue
+            same = [name for name in phases if name.strip().lower() == status.strip().lower()]
+            if same:
+                new_status = same[0]
+            elif status.strip().lower() in _START_PHASE_ALIASES:
+                new_status = phases[0]
+            else:
+                continue
+            conn.execute(text("UPDATE projects SET status = :s WHERE id = :p"), {"s": new_status, "p": project_id})
+
+
 def get_db():
     db: Session = SessionLocal()
     try:

@@ -326,6 +326,10 @@ def update_phase(phase_id: int, payload: schemas.PhaseUpdate, db: Session = Depe
     planned_changed = "planned_date" in data
     new_planned = data.pop("planned_date", None)
     previous_original = phase.original_date
+    # Fase rinominata: se era lo Stato increment, lo stato segue il nuovo nome.
+    new_name = data.get("name")
+    if new_name and phase.project.status == phase.name:
+        phase.project.status = new_name
     for field, value in data.items():
         setattr(phase, field, value)
     if planned_changed:
