@@ -252,6 +252,13 @@ def generate_regression_analysis(
             reg.cell(row=row_idx, column=8, value="No Impact")
         elif rr_version is not None:
             reg.cell(row=row_idx, column=8, value=f"{RELEASE_REPORT_CODE}.{rr_version}")
+        # Colonna K (Impact on Operations Manual / Service Manual): per le
+        # Story il campo Jira "Manual P/N" (codice del manuale impattato);
+        # "No Impact" in tutti gli altri casi (Bug, campo vuoto o "None").
+        manual = item.manual_pn if item.issue_type == "Story" else None
+        if not manual or manual.lower() == "none":
+            manual = "No Impact"
+        reg.cell(row=row_idx, column=11, value=manual)
         # Altezza calcolata su tutte le colonne (D descrizione, E su due righe DI/UN, ...).
         _fit_row_height(reg, row_idx, 12)
 

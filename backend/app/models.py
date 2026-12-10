@@ -867,6 +867,9 @@ class BacklogItem(Base):
     # Campo custom Jira "Impacts On" (valori separati da virgola): colonna
     # "Impacts on" del Backlog.
     impacts_on: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Campo custom Jira "Manual P/N": codice del manuale impattato (colonna
+    # K della Regression Analysis).
+    manual_pn: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Assegnatario Jira (nome visualizzato): colonna del Backlog e etichetta
     # a destra delle barre del Gantt.
     assignee: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -1674,3 +1677,34 @@ class TeamResourceAbsence(Base):
     note: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     resource: Mapped["TeamResource"] = relationship(back_populates="absences")
+
+
+class WrikeTask(Base):
+    """Cartella/progetto o attivita' Wrike sotto la cartella collegata a un
+    progetto (Increment.wrike_url), copiata dall'ultima sincronizzazione
+    della pagina "Project": albero via parent_wrike_id (None = primo
+    livello) e position (ordine tra fratelli). Ogni sincronizzazione
+    sostituisce tutte le righe del progetto."""
+
+    __tablename__ = "wrike_tasks"
+    __table_args__ = (UniqueConstraint("increment_id", "wrike_id", name="uq_wrike_tasks_increment_wrike"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    increment_id: Mapped[int] = mapped_column(ForeignKey("increments.id", ondelete="CASCADE"), index=True)
+    wrike_id: Mapped[str] = mapped_column(String(32))
+    parent_wrike_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    kind: Mapped[str] = mapped_column(String(16))  # "folder" | "task"
+    title: Mapped[str] = mapped_column(Text)
+    status: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status_group: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    color: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    start: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    due: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    duration_days: Mapped[float | None] = mapped_column(Float, nullable=True)
+    effort_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Ore registrate su Wrike (Time spent) sull'attivita'.
+    time_spent_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
+    assignees: Mapped[str | None] = mapped_column(Text, nullable=True)
+    permalink: Mapped[str | None] = mapped_column(Text, nullable=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    synced_at: Mapped[dt.datetime] = mapped_column(DateTime)

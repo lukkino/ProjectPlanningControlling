@@ -67,6 +67,28 @@ export type IncrementSnapshotValueEntry = {
 
 // Lettura delle ore da Wrike: snapshot aggiornato, oppure (struttura dei task
 // non riconosciuta) il totale trovato, senza aver scritto nulla.
+// Nodo dell'albero Wrike della pagina "Project" di un progetto.
+export type WrikeTask = {
+  wrike_id: string
+  parent_wrike_id: string | null
+  kind: 'folder' | 'task'
+  title: string
+  status: string | null
+  status_group: string | null
+  color: string | null
+  start: string | null
+  due: string | null
+  duration_days: number | null
+  effort_hours: number | null
+  time_spent_hours: number | null
+  assignees: string | null
+  permalink: string | null
+  position: number
+  synced_at: string
+}
+
+export type WrikeTaskSyncResult = { title: string | null; folders: number; tasks: number }
+
 export type WrikeReadResult = {
   snapshot: IncrementSnapshot | null
   unrecognized: {

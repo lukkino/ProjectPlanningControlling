@@ -97,6 +97,8 @@ import type {
   ChangeOrderTarget,
   ChangeOrderStatus,
   WrikeReadResult,
+  WrikeTask,
+  WrikeTaskSyncResult,
 } from './types'
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -363,6 +365,8 @@ export const api = {
     update: (id: number, data: Partial<Increment>) => put<Increment>(`/increments/${id}`, data),
     remove: (id: number) => del(`/increments/${id}`),
     setPinned: (id: number, pinned: boolean) => put<void>(`/increments/${id}/pinned`, { pinned }),
+    wrikeTasks: (id: number) => request<WrikeTask[]>(`/increments/${id}/wrike-tasks`),
+    syncWrikeTasks: (id: number) => post<WrikeTaskSyncResult>(`/increments/${id}/wrike-tasks/sync`, {}),
   },
   subProjects: {
     create: (incrementId: number, data: Pick<SubProject, 'name' | 'budget_hours' | 'order'>) =>

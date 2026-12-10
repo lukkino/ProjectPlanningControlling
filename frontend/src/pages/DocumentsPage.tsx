@@ -311,6 +311,7 @@ const REGRESSION_ANALYSIS_INFO: DocumentInfo = {
         'Colonna E: per le Story la versione di TIH-DI-PTBSYS indicata nel popup e, sotto, quella di TIH-UN-PTBSYS se la Story è figlia (Epic padre) di una User Need nuova dell\'increment, cioè un Epic con Epic Category "UN" e la fix version dell\'increment, letto da Jira. Per i Bug "n.a.".',
         'Colonna F: sempre "No Impact".',
         'Colonna H: "No Impact" per le Story; per i Bug TIH-RR-PTBSYS.<versione>, con la versione del Release Report chiesta nel popup (obbligatoria se ci sono Bug).',
+        'Colonna K: per le Story il campo Jira "Manual P/N" (codice del manuale impattato); "No Impact" sui Bug e sulle Story senza manuale impattato (campo vuoto o "None"). Il campo arriva con la sincronizzazione del Backlog.',
         'Le altre colonne restano vuote. Le righe di esempio del template vengono eliminate.',
       ],
     },

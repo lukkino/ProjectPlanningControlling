@@ -1,3 +1,4 @@
+import datetime as dt
 import json
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -672,3 +673,62 @@ def delete_member_absence(absence_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Ferie non trovate")
     db.delete(absence)
     db.commit()
+
+
+@router.get("/{increment_id}/wrike-tasks", response_model=list[schemas.WrikeTask])
+def list_wrike_tasks(increment_id: int, db: Session = Depends(get_db)):
+    """Albero Wrike del progetto (pagina "Project"), dall'ultima
+    sincronizzazione: righe piatte con padre e posizione tra fratelli."""
+    _get_increment_or_404(db, increment_id)
+    return (
+        db.query(models.WrikeTask)
+        .filter(models.WrikeTask.increment_id == increment_id)
+        .order_by(models.WrikeTask.position)
+        .all()
+    )
+
+
+@router.post("/{increment_id}/wrike-tasks/sync", response_model=schemas.WrikeTaskSyncResult)
+def sync_wrike_tasks(increment_id: int, db: Session = Depends(get_db)):
+    """Rilegge da Wrike cartelle e attivita' sotto il link del progetto e
+    sostituisce quelle salvate."""
+    increment = _get_increment_or_404(db, increment_id)
+    if not increment.wrike_url:
+        raise HTTPException(status_code=400, detail="Il progetto non è collegato a Wrike: incolla prima il link")
+    try:
+        tree = wrike.read_task_tree(increment.wrike_url)
+    except wrike.WrikeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Wrike non raggiungibile: {exc}") from exc
+
+    now = dt.datetime.now()
+    db.query(models.WrikeTask).filter(models.WrikeTask.increment_id == increment_id).delete()
+    for item in tree["items"]:
+        db.add(
+            models.WrikeTask(
+                increment_id=increment_id,
+                wrike_id=item["wrike_id"],
+                parent_wrike_id=item["parent_id"],
+                kind=item["kind"],
+                title=item["title"],
+                status=item["status"],
+                status_group=item["status_group"],
+                color=item["color"],
+                start=dt.date.fromisoformat(item["start"]) if item["start"] else None,
+                due=dt.date.fromisoformat(item["due"]) if item["due"] else None,
+                duration_days=item["duration_days"],
+                effort_hours=item["effort_hours"],
+                time_spent_hours=item["time_spent_hours"],
+                assignees=item["assignees"],
+                permalink=item["permalink"],
+                position=item["position"],
+                synced_at=now,
+            )
+        )
+    db.commit()
+    return schemas.WrikeTaskSyncResult(
+        title=tree["title"],
+        folders=sum(1 for i in tree["items"] if i["kind"] == "folder"),
+        tasks=sum(1 for i in tree["items"] if i["kind"] == "task"),
+    )

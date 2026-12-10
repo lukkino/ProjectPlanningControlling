@@ -51,6 +51,7 @@ class JiraIssue:
         dev_effort_hours: float | None = None,
         impacts_on: str | None = None,
         assignee: str | None = None,
+        manual_pn: str | None = None,
     ):
         self.key = key
         self.issue_type = issue_type
@@ -85,6 +86,9 @@ class JiraIssue:
         self.impacts_on = impacts_on
         # Nome visualizzato dell'assegnatario; None se l'issue non e' assegnata.
         self.assignee = assignee
+        # Campo custom Jira "Manual P/N" (customfield_10352, testo): codice
+        # del manuale impattato dalla Story, colonna K della Regression Analysis.
+        self.manual_pn = manual_pn
 
 
 def _sum_hours(*values) -> float | None:
@@ -548,6 +552,9 @@ def search_issues(
     # customfield_10115 = "Impacts On" (multiselect), colonna "Impacts on"
     # del Backlog.
     IMPACTS_ON_FIELD = "customfield_10115"
+    # customfield_10352 = "Manual P/N" (testo), colonna K della Regression
+    # Analysis.
+    MANUAL_PN_FIELD = "customfield_10352"
     fields = [
         "summary",
         "issuetype",
@@ -564,6 +571,7 @@ def search_issues(
         DEV_EFFORT_FIELD,
         SYSTEM_TEST_EFFORT_FIELD,
         IMPACTS_ON_FIELD,
+        MANUAL_PN_FIELD,
     ]
 
     raw_issues: list[dict] = []
@@ -634,6 +642,7 @@ def search_issues(
                         dev_effort_hours=_sum_hours(f.get(DEV_EFFORT_FIELD), f.get(SYSTEM_TEST_EFFORT_FIELD)),
                         impacts_on=impacts_on,
                         assignee=(f.get("assignee") or {}).get("displayName"),
+                        manual_pn=(f.get(MANUAL_PN_FIELD) or "").strip() or None,
                     )
                 )
                 report("changelog", index, total)

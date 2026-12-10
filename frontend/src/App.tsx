@@ -15,6 +15,8 @@ import { DocumentsPage } from './pages/DocumentsPage'
 import { ForecastingPage } from './pages/ForecastingPage'
 import { IncrementComponentsPage } from './pages/IncrementComponentsPage'
 import { IncrementDetailPage } from './pages/IncrementDetailPage'
+import { IncrementSummaryPage } from './pages/IncrementSummaryPage'
+import { IncrementWrikePage } from './pages/IncrementWrikePage'
 import { IncrementsPage } from './pages/IncrementsPage'
 import { MonteCarloPage } from './pages/MonteCarloPage'
 import { OverviewDashboardPage } from './pages/OverviewDashboardPage'
@@ -95,7 +97,10 @@ export default function App() {
           <Route path="/tools/enhancements" element={<EnhancementsPage />} />
           <Route path="/tools/rda" element={<PurchaseRequisitionsPage />} />
           <Route path="/tools/capacity-planner" element={<CapacityPlannerPage />} />
-          <Route path="/increments/:incrementId" element={<IncrementDetailPage />} />
+          <Route path="/increments/:incrementId" element={<IncrementDetailPage />}>
+            <Route index element={<IncrementSummaryPage />} />
+            <Route path="project" element={<IncrementWrikePage />} />
+          </Route>
           <Route path="/projects/:projectId" element={<ProjectLayout />}>
             <Route index element={<DashboardPage />} />
             <Route path="backlog" element={<BacklogPage />} />

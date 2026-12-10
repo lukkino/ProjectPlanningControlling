@@ -1874,3 +1874,32 @@ class WrikeReadResult(BaseModel):
     unrecognized: WrikeUnrecognized | None = None
     # True quando si e' salvato il solo totale, senza ripartizione.
     total_only: bool = False
+
+
+class WrikeTask(BaseModel):
+    """Nodo dell'albero Wrike della pagina "Project" di un progetto."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    wrike_id: str
+    parent_wrike_id: str | None
+    kind: str
+    title: str
+    status: str | None
+    status_group: str | None
+    color: str | None
+    start: dt.date | None
+    due: dt.date | None
+    duration_days: float | None
+    effort_hours: float | None
+    time_spent_hours: float | None = None
+    assignees: str | None
+    permalink: str | None
+    position: int
+    synced_at: dt.datetime
+
+
+class WrikeTaskSyncResult(BaseModel):
+    title: str | None
+    folders: int
+    tasks: int

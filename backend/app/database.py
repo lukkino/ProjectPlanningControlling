@@ -248,6 +248,9 @@ def run_lightweight_migrations() -> None:
         if "impacts_on" not in backlog_columns:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE backlog_items ADD COLUMN impacts_on TEXT"))
+        if "manual_pn" not in backlog_columns:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE backlog_items ADD COLUMN manual_pn TEXT"))
         if "assignee" not in backlog_columns:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE backlog_items ADD COLUMN assignee VARCHAR(255)"))
@@ -585,6 +588,7 @@ def run_budget_migrations() -> None:
         ],
         "tool_cve_issues": [("components_json", "TEXT"), ("confirmed_at", "DATETIME")],
         "tool_bug_issues": [("severity", "VARCHAR(32)")],
+        "wrike_tasks": [("time_spent_hours", "FLOAT")],
         "backlog_items": [("summary_group", "VARCHAR(200)")],
     }
     for table, columns in added.items():
