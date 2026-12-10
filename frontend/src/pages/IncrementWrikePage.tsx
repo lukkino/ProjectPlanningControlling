@@ -1,9 +1,93 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { api } from '../api/client'
 import type { IncrementDetail, WrikeTask } from '../api/types'
-import { formatIsoDate } from '../lib/dates'
+import { formatIsoDate, workingDaysBetween } from '../lib/dates'
+
+// Colonne della tabella: ordine, larghezze e colonne nascoste si possono
+// cambiare (come nel Backlog) e restano salvati in questo browser.
+type ColumnDef = {
+  key: string
+  label: string
+  menuLabel?: string
+  title?: string
+  width: number
+  align?: 'left' | 'right' | 'center'
+  wrap?: boolean
+}
+const COLUMNS: ColumnDef[] = [
+  { key: 'name', label: 'Nome', width: 420, wrap: true },
+  { key: 'status', label: 'Stato', width: 150 },
+  { key: 'assignees', label: 'Assegnatari', width: 200, wrap: true },
+  { key: 'start', label: 'Inizio', width: 100 },
+  { key: 'due', label: 'Fine', width: 100 },
+  { key: 'duration', label: 'Durata (gg)', width: 90, align: 'right' },
+  { key: 'effort', label: 'Effort (h)', width: 90, align: 'right' },
+  { key: 'spent', label: 'Time Spent (h)', title: 'Ore registrate su Wrike', width: 110, align: 'right' },
+  { key: 'link', label: '', menuLabel: 'Link Wrike (↗)', width: 40, align: 'center' },
+]
+const DEFAULT_ORDER = COLUMNS.map((c) => c.key)
+const COLUMN_ORDER_KEY = 'wrike-tree-column-order-v1'
+const COLUMN_WIDTHS_KEY = 'wrike-tree-column-widths-v1'
+const HIDDEN_COLUMNS_KEY = 'wrike-tree-hidden-columns-v1'
+const MIN_COLUMN_WIDTH = 32
+
+function readStored<T>(key: string, fallback: T): T {
+  try {
+    const stored = localStorage.getItem(key)
+    return stored ? (JSON.parse(stored) as T) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function writeStored(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // solo una comodita' per-browser
+  }
+}
+
+// Id della riga di progetto, che contiene tutto l'albero.
+const PROJECT_ROW = '__project__'
+
+// Icona dei summary task (righe che contengono altre attivita'): un breve
+// elenco puntato con tre pallini, come quello di Word/Wrike.
+function SummaryIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flex: 'none', marginTop: 2 }}>
+      <g fill="currentColor">
+        <circle cx="2.4" cy="3.2" r="1.5" />
+        <circle cx="2.4" cy="8.2" r="1.5" />
+        <circle cx="2.4" cy="13.2" r="1.5" />
+      </g>
+      <g stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+        <line x1="6" y1="3.2" x2="15" y2="3.2" />
+        <line x1="6" y1="8.2" x2="15" y2="8.2" />
+        <line x1="6" y1="13.2" x2="15" y2="13.2" />
+      </g>
+    </svg>
+  )
+}
+
+// Icona delle attivita' semplici: un foglietto con l'angolo piegato.
+function TaskIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flex: 'none', marginTop: 2 }}>
+      <path
+        d="M3.5 1.5h6l3.5 3.5v9.5h-9.5z M9.5 1.5v3.5h3.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+        opacity="0.75"
+      />
+    </svg>
+  )
+}
 
 // Colori degli stati personalizzati di Wrike (nomi dell'API) in CSS.
 const WRIKE_COLORS: Record<string, string> = {
@@ -156,8 +240,66 @@ export function IncrementWrikePage() {
     },
   })
 
-  const roots = useMemo(() => buildTree(rows ?? []), [rows])
-  const parents = useMemo(() => allParents(roots), [roots])
+  // Riga di progetto in cima che contiene tutto: inizio piu' presto, fine
+  // piu' tarda, durata in giorni lavorativi, effort e time spent totali.
+  const roots = useMemo(() => {
+    const tree = buildTree(rows ?? [])
+    if (!tree.length) return tree
+    const project: Node = {
+      wrike_id: PROJECT_ROW,
+      parent_wrike_id: null,
+      kind: 'folder',
+      title: increment.code,
+      status: null,
+      status_group: null,
+      color: null,
+      start: null,
+      due: null,
+      duration_days: null,
+      effort_hours: null,
+      time_spent_hours: null,
+      assignees: null,
+      permalink: increment.wrike_url,
+      position: 0,
+      synced_at: tree[0].synced_at,
+      children: tree,
+      depth: 0,
+      rollStart: null,
+      rollDue: null,
+      rollEffort: null,
+      rollSpent: null,
+      taskCount: 0,
+    }
+    let effort = 0
+    let hasEffort = false
+    let spent = 0
+    let hasSpent = false
+    const shift = (list: Node[]) => {
+      for (const node of list) {
+        node.depth += 1
+        shift(node.children)
+      }
+    }
+    shift(tree)
+    for (const node of tree) {
+      project.taskCount += node.kind === 'task' ? 1 + node.taskCount : node.taskCount
+      if (node.rollStart && (!project.rollStart || node.rollStart < project.rollStart)) project.rollStart = node.rollStart
+      if (node.rollDue && (!project.rollDue || node.rollDue > project.rollDue)) project.rollDue = node.rollDue
+      if (node.rollEffort != null) {
+        effort += node.rollEffort
+        hasEffort = true
+      }
+      if (node.rollSpent != null) {
+        spent += node.rollSpent
+        hasSpent = true
+      }
+    }
+    project.rollEffort = hasEffort ? Math.round(effort * 10) / 10 : null
+    project.rollSpent = hasSpent ? Math.round(spent * 100) / 100 : null
+    project.duration_days = workingDaysBetween(project.rollStart, project.rollDue)
+    return [project]
+  }, [rows, increment.code, increment.wrike_url])
+  const parents = useMemo(() => allParents(roots).filter((p) => p !== PROJECT_ROW), [roots])
   const lastSync = rows?.[0]?.synced_at ?? null
   const urlChanged = url.trim() !== (increment.wrike_url ?? '')
 
@@ -172,6 +314,166 @@ export function IncrementWrikePage() {
   walk(roots)
 
   const error = saveUrl.error ?? sync.error
+
+  // --- Colonne: ordine, visibilita' e larghezze (come nel Backlog) ---
+  const [columnMenuOpen, setColumnMenuOpen] = useState(false)
+  const [draggedCol, setDraggedCol] = useState<string | null>(null)
+  const [columnOrder, setColumnOrder] = useState<string[]>(() => {
+    const stored = readStored<string[]>(COLUMN_ORDER_KEY, DEFAULT_ORDER).filter((k) => DEFAULT_ORDER.includes(k))
+    // Colonne aggiunte dopo il salvataggio: in fondo.
+    return [...stored, ...DEFAULT_ORDER.filter((k) => !stored.includes(k))]
+  })
+  const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(
+    () => new Set(readStored<string[]>(HIDDEN_COLUMNS_KEY, []).filter((k) => k !== 'name')),
+  )
+  const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() =>
+    readStored<Record<string, number>>(COLUMN_WIDTHS_KEY, {}),
+  )
+  useEffect(() => writeStored(COLUMN_ORDER_KEY, columnOrder), [columnOrder])
+  useEffect(() => writeStored(HIDDEN_COLUMNS_KEY, [...hiddenColumns]), [hiddenColumns])
+  useEffect(() => writeStored(COLUMN_WIDTHS_KEY, columnWidths), [columnWidths])
+
+  const allOrderedColumns = columnOrder
+    .map((key) => COLUMNS.find((c) => c.key === key))
+    .filter((c): c is ColumnDef => !!c)
+  const orderedColumns = allOrderedColumns.filter((c) => !hiddenColumns.has(c.key))
+  const toggleColumn = (key: string) => {
+    setHiddenColumns((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+  }
+
+  // La tabella occupa tutta la larghezza disponibile: lo spazio che avanza
+  // oltre la somma delle colonne va alla colonna Nome.
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const [wrapWidth, setWrapWidth] = useState(0)
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const observer = new ResizeObserver(() => setWrapWidth(el.clientWidth))
+    observer.observe(el)
+    setWrapWidth(el.clientWidth)
+    return () => observer.disconnect()
+  }, [roots.length > 0])
+  const baseWidth = (key: string) => columnWidths[key] ?? COLUMNS.find((c) => c.key === key)?.width ?? 80
+  const fixedWidth = orderedColumns.reduce((sum, col) => sum + (col.key === 'name' ? 0 : baseWidth(col.key)), 0)
+  const displayWidth = (key: string) =>
+    key === 'name' ? Math.max(baseWidth('name'), wrapWidth - fixedWidth - 2) : baseWidth(key)
+  const tableWidth = orderedColumns.reduce((sum, col) => sum + displayWidth(col.key), 0)
+
+  const handleResizeStart = (e: ReactMouseEvent, key: string) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const startX = e.clientX
+    const startWidth = displayWidth(key)
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const nextWidth = Math.max(MIN_COLUMN_WIDTH, Math.round(startWidth + (moveEvent.clientX - startX)))
+      setColumnWidths((prev) => ({ ...prev, [key]: nextWidth }))
+    }
+    const onMouseUp = () => {
+      document.removeEventListener('mousemove', onMouseMove)
+      document.removeEventListener('mouseup', onMouseUp)
+    }
+    document.addEventListener('mousemove', onMouseMove)
+    document.addEventListener('mouseup', onMouseUp)
+  }
+
+  const handleColumnDrop = (targetKey: string) => {
+    if (draggedCol === null || draggedCol === targetKey) return
+    setColumnOrder((prev) => {
+      const next = prev.filter((k) => k !== draggedCol)
+      next.splice(next.indexOf(targetKey), 0, draggedCol)
+      return next
+    })
+    setDraggedCol(null)
+  }
+
+  const muted = <span className="muted">-</span>
+  const renderCell = (key: string, node: Node): ReactNode => {
+    const hasChildren = node.children.length > 0
+    const open = !collapsed.has(node.wrike_id)
+    const summary = node.kind === 'folder' || hasChildren
+    const overEffort = node.rollSpent != null && node.rollEffort != null && node.rollSpent > node.rollEffort
+    switch (key) {
+      case 'name':
+        return (
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 4, paddingLeft: node.depth * 20 }}>
+            {hasChildren ? (
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => toggle(node.wrike_id)}
+                aria-expanded={open}
+                aria-label={open ? 'Chiudi' : 'Apri'}
+                style={{ width: 18, flex: 'none', textDecoration: 'none' }}
+              >
+                {open ? '▾' : '▸'}
+              </button>
+            ) : (
+              <span style={{ width: 18, flex: 'none' }} />
+            )}
+            {summary ? <SummaryIcon /> : <TaskIcon />}
+            <span style={{ marginLeft: 2 }}>
+              {node.title}
+              {hasChildren && !open && (
+                <span className="muted" style={{ fontWeight: 400 }}>
+                  {' '}
+                  · {node.taskCount} attività
+                </span>
+              )}
+            </span>
+          </div>
+        )
+      case 'status':
+        return node.status ? (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 400 }}>
+            <span
+              style={{
+                width: 9,
+                height: 9,
+                flex: 'none',
+                borderRadius: '50%',
+                background: WRIKE_COLORS[node.color ?? ''] ?? '#9aa5b1',
+              }}
+            />
+            {node.status}
+          </span>
+        ) : (
+          muted
+        )
+      case 'assignees':
+        return node.assignees ? <span style={{ fontWeight: 400 }}>{node.assignees}</span> : muted
+      case 'start':
+        return formatIsoDate(node.rollStart) ?? muted
+      case 'due':
+        return formatIsoDate(node.rollDue) ?? muted
+      case 'duration':
+        return node.duration_days ?? muted
+      case 'effort':
+        return node.rollEffort ?? muted
+      case 'spent':
+        return node.rollSpent != null ? (
+          <span
+            style={{ color: overEffort ? 'var(--danger, #e5484d)' : undefined }}
+            title={overEffort ? "Time spent oltre l'effort pianificato" : undefined}
+          >
+            {formatHours(node.rollSpent)}
+          </span>
+        ) : (
+          muted
+        )
+      case 'link':
+        return node.permalink ? (
+          <a href={node.permalink} target="_blank" rel="noreferrer" title="Apri in Wrike">
+            ↗
+          </a>
+        ) : null
+      default:
+        return null
+    }
+  }
 
   return (
     <div className="card">
@@ -220,117 +522,116 @@ export function IncrementWrikePage() {
               <input type="checkbox" checked={hideCompleted} onChange={(e) => setHideCompleted(e.target.checked)} />
               Nascondi attività completate
             </label>
+            <div className="column-menu">
+              <button
+                className="btn"
+                aria-expanded={columnMenuOpen}
+                title="Scegli quali colonne mostrare in tabella"
+                onClick={() => setColumnMenuOpen((open) => !open)}
+              >
+                Colonne{hiddenColumns.size > 0 && ` (${hiddenColumns.size} nascoste)`} ▾
+              </button>
+              {columnMenuOpen && (
+                <>
+                  <div className="column-menu-backdrop" onClick={() => setColumnMenuOpen(false)} />
+                  <div className="column-menu-panel">
+                    {allOrderedColumns.map((col) => (
+                      <label key={col.key}>
+                        <input
+                          type="checkbox"
+                          checked={!hiddenColumns.has(col.key)}
+                          disabled={col.key === 'name'}
+                          onChange={() => toggleColumn(col.key)}
+                        />
+                        {col.menuLabel ?? col.label}
+                      </label>
+                    ))}
+                    <button className="link-btn" disabled={hiddenColumns.size === 0} onClick={() => setHiddenColumns(new Set())}>
+                      Mostra tutte
+                    </button>
+                    <button
+                      className="link-btn"
+                      onClick={() => {
+                        setColumnOrder(DEFAULT_ORDER)
+                        setColumnWidths({})
+                      }}
+                    >
+                      Ripristina ordine e larghezze
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
-          <div className="table-wrap">
-            <table className="wrike-tree">
+          <div className="table-wrap" ref={wrapRef}>
+            <table className="backlog-table--fixed wrike-tree" style={{ width: tableWidth }}>
+              <colgroup>
+                {orderedColumns.map((col) => (
+                  <col key={col.key} style={{ width: displayWidth(col.key) }} />
+                ))}
+              </colgroup>
               <thead>
                 <tr>
-                  <th style={{ minWidth: 380 }}>Nome</th>
-                  <th>Stato</th>
-                  <th>Assegnatari</th>
-                  <th>Inizio</th>
-                  <th>Fine</th>
-                  <th style={{ textAlign: 'right' }}>Durata (gg)</th>
-                  <th style={{ textAlign: 'right' }}>Effort (h)</th>
-                  <th style={{ textAlign: 'right' }} title="Ore registrate su Wrike">
-                    Time Spent (h)
-                  </th>
-                  <th></th>
+                  {orderedColumns.map((col) => (
+                    <th
+                      key={col.key}
+                      draggable
+                      onDragStart={(e) => {
+                        setDraggedCol(col.key)
+                        e.dataTransfer.setData('text/plain', col.key)
+                        e.dataTransfer.effectAllowed = 'move'
+                      }}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => handleColumnDrop(col.key)}
+                      onDragEnd={() => setDraggedCol(null)}
+                      className="draggable-col"
+                      style={{
+                        textAlign: col.align,
+                        ...(draggedCol === col.key ? { opacity: 0.4 } : undefined),
+                      }}
+                      title={col.title ?? 'Trascina per riordinare la colonna'}
+                    >
+                      {col.label}
+                      <span
+                        className="col-resize-handle"
+                        draggable={false}
+                        onMouseDown={(e) => handleResizeStart(e, col.key)}
+                        onClick={(e) => e.stopPropagation()}
+                        title="Trascina per ridimensionare la colonna"
+                      />
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {visibleRows.map((node) => {
                   const hasChildren = node.children.length > 0
-                  const open = !collapsed.has(node.wrike_id)
                   const done = node.status_group === 'Completed' || node.status_group === 'Cancelled'
                   const summary = node.kind === 'folder' || hasChildren
+                  const isProject = node.wrike_id === PROJECT_ROW
                   return (
-                    <Fragment key={node.wrike_id}>
-                      <tr style={{ fontWeight: summary ? 600 : undefined, opacity: done && !summary ? 0.65 : undefined }}>
-                        <td style={{ whiteSpace: 'normal' }}>
-                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 4, paddingLeft: node.depth * 20 }}>
-                            {hasChildren ? (
-                              <button
-                                type="button"
-                                className="link-btn"
-                                onClick={() => toggle(node.wrike_id)}
-                                aria-expanded={open}
-                                aria-label={open ? 'Chiudi' : 'Apri'}
-                                style={{ width: 18, flex: 'none', textDecoration: 'none' }}
-                              >
-                                {open ? '▾' : '▸'}
-                              </button>
-                            ) : (
-                              <span style={{ width: 18, flex: 'none' }} />
-                            )}
-                            <span>
-                              {node.kind === 'folder' ? '📁 ' : ''}
-                              {node.title}
-                              {hasChildren && !open && (
-                                <span className="muted" style={{ fontWeight: 400 }}>
-                                  {' '}
-                                  · {node.taskCount} attività
-                                </span>
-                              )}
-                            </span>
-                          </div>
+                    <tr
+                      key={node.wrike_id}
+                      style={{
+                        fontWeight: isProject ? 700 : summary ? 600 : undefined,
+                        opacity: done && !summary ? 0.65 : undefined,
+                        background: isProject ? 'var(--surface-2, rgba(127, 127, 127, 0.1))' : undefined,
+                      }}
+                    >
+                      {orderedColumns.map((col) => (
+                        <td key={col.key} style={{ textAlign: col.align, whiteSpace: col.wrap ? 'normal' : 'nowrap' }}>
+                          {renderCell(col.key, node)}
                         </td>
-                        <td>
-                          {node.status ? (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 400 }}>
-                              <span
-                                style={{
-                                  width: 9,
-                                  height: 9,
-                                  borderRadius: '50%',
-                                  background: WRIKE_COLORS[node.color ?? ''] ?? '#9aa5b1',
-                                }}
-                              />
-                              {node.status}
-                            </span>
-                          ) : (
-                            <span className="muted">-</span>
-                          )}
-                        </td>
-                        <td style={{ whiteSpace: 'normal', fontWeight: 400, minWidth: 160 }}>
-                          {node.assignees ?? <span className="muted">-</span>}
-                        </td>
-                        <td>{formatIsoDate(node.rollStart) ?? <span className="muted">-</span>}</td>
-                        <td>{formatIsoDate(node.rollDue) ?? <span className="muted">-</span>}</td>
-                        <td style={{ textAlign: 'right' }}>{node.duration_days ?? <span className="muted">-</span>}</td>
-                        <td style={{ textAlign: 'right' }}>{node.rollEffort ?? <span className="muted">-</span>}</td>
-                        <td
-                          style={{
-                            textAlign: 'right',
-                            color:
-                              node.rollSpent != null && node.rollEffort != null && node.rollSpent > node.rollEffort
-                                ? 'var(--danger, #e5484d)'
-                                : undefined,
-                          }}
-                          title={
-                            node.rollSpent != null && node.rollEffort != null && node.rollSpent > node.rollEffort
-                              ? 'Time spent oltre l\'effort pianificato'
-                              : undefined
-                          }
-                        >
-                          {node.rollSpent != null ? formatHours(node.rollSpent) : <span className="muted">-</span>}
-                        </td>
-                        <td>
-                          {node.permalink && (
-                            <a href={node.permalink} target="_blank" rel="noreferrer" title="Apri in Wrike">
-                              ↗
-                            </a>
-                          )}
-                        </td>
-                      </tr>
-                    </Fragment>
+                      ))}
+                    </tr>
                   )
                 })}
               </tbody>
             </table>
           </div>
           <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>
-            Le cartelle senza date o effort propri mostrano inizio più presto, fine più tarda ed effort totale delle attività
+            La prima riga è il progetto intero: inizio più presto, fine più tarda, durata in giorni lavorativi (lun-ven),
+            effort e time spent totali. Le cartelle senza date o effort propri mostrano inizio più presto, fine più tarda ed effort totale delle attività
             contenute; il Time Spent delle cartelle e delle attività madri è la somma delle ore registrate su tutto ciò che
             contiene (in rosso se supera l&apos;effort). Le attività di una stessa cartella sono ordinate per data di inizio (l&apos;API di Wrike non dà
             l&apos;ordine manuale).
