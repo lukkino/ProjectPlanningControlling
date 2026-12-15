@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, NavLink, useMatch } from 'react-router-dom'
 import { api } from '../api/client'
-import { sidebarItems } from '../lib/sidebarPins'
+import { sidebarItems, useSidebarIncrementOrder } from '../lib/sidebarPins'
 import { APP_VERSION } from '../lib/version'
 import { IncrementFormModal } from './IncrementFormModal'
 import { ProjectFormModal } from './ProjectFormModal'
@@ -19,6 +19,9 @@ export function Sidebar() {
   const incrementMatch = useMatch('/projects/:projectId/*')
   const shownProgetti = sidebarItems(progetti, Number(progettoMatch?.params.incrementId) || null)
   const shownIncrements = sidebarItems(projects, Number(incrementMatch?.params.projectId) || null)
+  // Ordine scelto nella pagina elenco Increment: per codice, dal piu' basso in alto.
+  const [incrementOrder] = useSidebarIncrementOrder()
+  if (incrementOrder === 'code') shownIncrements.shown.sort((a, b) => a.code.localeCompare(b.code))
   const listFooter = (to: string, total: number | undefined, pinnedMode: boolean, shown: number) =>
     !!total && (
       <Link to={to} className="sidebar-all-link" title="Elenco completo: con 📌 scegli quali mostrare qui">

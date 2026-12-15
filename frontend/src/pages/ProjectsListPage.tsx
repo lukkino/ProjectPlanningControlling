@@ -6,7 +6,8 @@ import { ProjectFormModal } from '../components/ProjectFormModal'
 import { api } from '../api/client'
 import type { Project } from '../api/types'
 import { formatIsoDate } from '../lib/dates'
-import { SIDEBAR_RECENT_COUNT, usePinMutation } from '../lib/sidebarPins'
+import { SIDEBAR_RECENT_COUNT, usePinMutation, useSidebarIncrementOrder } from '../lib/sidebarPins'
+import type { SidebarIncrementOrder } from '../lib/sidebarPins'
 
 type StateFilter = 'all' | 'open' | 'current' | 'released'
 
@@ -20,6 +21,7 @@ export function ProjectsListPage() {
   const [state, setState] = useState<StateFilter>('all')
   const { data: projects, isLoading } = useQuery({ queryKey: ['projects'], queryFn: api.projects.list })
   const pin = usePinMutation('projects')
+  const [sidebarOrder, setSidebarOrder] = useSidebarIncrementOrder()
 
   const query = search.trim().toLowerCase()
   const rows = (projects ?? [])
@@ -66,6 +68,17 @@ export function ProjectsListPage() {
           <option value="current">In corso</option>
           <option value="released">Rilasciati</option>
         </select>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginLeft: 'auto' }}>
+          Ordine nella sidebar
+          <select
+            aria-label="Ordine nella sidebar"
+            value={sidebarOrder}
+            onChange={(e) => setSidebarOrder(e.target.value as SidebarIncrementOrder)}
+          >
+            <option value="recent">📌 per codice / modificati più di recente in alto</option>
+            <option value="code">Per codice increment, dal più basso in alto</option>
+          </select>
+        </label>
       </div>
 
       {isLoading && <p className="muted">Caricamento...</p>}

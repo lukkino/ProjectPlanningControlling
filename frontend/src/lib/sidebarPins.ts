@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useSyncExternalStore } from 'react'
 import { api } from '../api/client'
 
 // Elementi da mostrare nella sidebar: quelli fissati (📌 dalle pagine
@@ -34,4 +35,42 @@ export function usePinMutation(kind: 'projects' | 'increments') {
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: [kind] }),
   })
+}
+
+// Ordine degli Increment nella sidebar, scelto nella pagina elenco
+// Increment e ricordato in questo browser: "recent" = fissati per codice o
+// modificati piu' di recente in alto (default), "code" = per codice
+// increment, dal piu' basso in alto.
+export type SidebarIncrementOrder = 'recent' | 'code'
+const ORDER_STORAGE_KEY = 'sidebar-increment-order'
+const ORDER_EVENT = 'sidebar-increment-order-change'
+
+function readOrder(): SidebarIncrementOrder {
+  try {
+    return localStorage.getItem(ORDER_STORAGE_KEY) === 'code' ? 'code' : 'recent'
+  } catch {
+    return 'recent'
+  }
+}
+
+function subscribeOrder(callback: () => void) {
+  window.addEventListener(ORDER_EVENT, callback)
+  window.addEventListener('storage', callback)
+  return () => {
+    window.removeEventListener(ORDER_EVENT, callback)
+    window.removeEventListener('storage', callback)
+  }
+}
+
+export function useSidebarIncrementOrder(): [SidebarIncrementOrder, (order: SidebarIncrementOrder) => void] {
+  const order = useSyncExternalStore(subscribeOrder, readOrder)
+  const setOrder = (next: SidebarIncrementOrder) => {
+    try {
+      localStorage.setItem(ORDER_STORAGE_KEY, next)
+    } catch {
+      // solo una comodita' per-browser
+    }
+    window.dispatchEvent(new Event(ORDER_EVENT))
+  }
+  return [order, setOrder]
 }
