@@ -739,17 +739,7 @@ export function DashboardPage() {
       {/* Staccati dal box "Da completare" sopra. */}
       <BacklogStatChips items={backlogItems} style={{ marginTop: 24 }} />
 
-      <ScopeCard
-        projectId={project.id}
-        title={`${project.code} – ${project.name}`}
-        scope={project.scope}
-        narrative={project.scope_narrative}
-        frozenAt={project.scope_frozen_at}
-        frozenBy={project.scope_frozen_by}
-      />
-
-      <PhasesCard projectId={project.id} currentStatus={project.status} />
-
+      {/* Completamento backlog, ore, SPI e status: subito sotto i numeri dei PBI, prima della Scope. */}
       <div className="card">
         <div className="grid-4">
           <div className="stat">
@@ -838,6 +828,17 @@ export function DashboardPage() {
           </div>
         </div>
       </div>
+
+      <ScopeCard
+        projectId={project.id}
+        title={`${project.code} – ${project.name}`}
+        scope={project.scope}
+        narrative={project.scope_narrative}
+        frozenAt={project.scope_frozen_at}
+        frozenBy={project.scope_frozen_by}
+      />
+
+      <PhasesCard projectId={project.id} currentStatus={project.status} />
 
       <EarnedValueSection projectId={project.id} />
 

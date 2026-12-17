@@ -53,6 +53,25 @@ body {
   overflow-y: auto;
 }
 
+/* Sidebar chiudibile: chiusa resta una striscia stretta con » per riaprirla. */
+.app-shell--collapsed { grid-template-columns: 36px 1fr; }
+.sidebar--collapsed { padding: 12px 4px; align-items: center; }
+.sidebar-toggle {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  border-radius: 6px;
+  width: 26px;
+  height: 26px;
+  line-height: 1;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0;
+  flex: none;
+}
+.sidebar-toggle:hover { color: var(--primary); border-color: var(--primary); }
+.sidebar-toggle--close { position: absolute; top: 12px; right: 10px; }
+
 .sidebar-logo { width: 130px; height: auto; align-self: flex-start; margin: 0 4px; }
 .sidebar-brand { display: flex; align-items: center; gap: 8px; margin: 0 4px; }
 .sidebar-brand img { border-radius: 6px; flex-shrink: 0; }

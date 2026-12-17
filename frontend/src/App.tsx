@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './components/authContext'
 import { DocumentTitle } from './components/DocumentTitle'
@@ -53,10 +54,42 @@ export default function App() {
     // fasi, con date, scostamento e note, ha bisogno di tutta la larghezza.
     /^\/projects\/\d+\/?$/.test(location.pathname)
 
+  // Sidebar chiusa per liberare spazio, ricordato in questo browser.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('sidebar-collapsed') === '1'
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('sidebar-collapsed', sidebarCollapsed ? '1' : '0')
+    } catch {
+      // solo una comodita' per-browser
+    }
+    // Le pagine che misurano la larghezza (tabelle, grafici) si riadattano.
+    window.dispatchEvent(new Event('resize'))
+  }, [sidebarCollapsed])
+
   return (
-    <div className="app-shell">
+    <div className={sidebarCollapsed ? 'app-shell app-shell--collapsed' : 'app-shell'}>
       <DocumentTitle />
-      <Sidebar />
+      {sidebarCollapsed ? (
+        <aside className="sidebar sidebar--collapsed">
+          <button
+            type="button"
+            className="sidebar-toggle"
+            onClick={() => setSidebarCollapsed(false)}
+            title="Apri la barra laterale"
+            aria-label="Apri la barra laterale"
+          >
+            »
+          </button>
+        </aside>
+      ) : (
+        <Sidebar onCollapse={() => setSidebarCollapsed(true)} />
+      )}
       <div className="main-column">
         <TopBar />
         <main className={isWide ? 'main-content main-content--wide' : 'main-content'}>

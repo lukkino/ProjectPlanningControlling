@@ -112,6 +112,10 @@ function buildMonthTicks(minEpoch: number, maxEpoch: number): { epoch: number; l
 // Fasi increment sotto la barra: due corsie, date pianificate e date
 // effettive, con gli stessi colori del grafico della card Fasi increment
 // (blu pianificata, arancio effettiva).
+// Baseline: data originale della fase, grigia come nella card Fasi increment.
+const COLOR_PHASE_ORIGINAL = '#9a968c'
+const SHOW_BASELINE_STORAGE_KEY = 'dashboard-gantt-show-baseline'
+const HIDE_RELEASED_STORAGE_KEY = 'dashboard-gantt-hide-released'
 const COLOR_PHASE_PLANNED = '#2a78d6'
 const COLOR_PHASE_ACTUAL = '#eb6834'
 const PHASE_LANE_HEIGHT = 18
@@ -129,13 +133,13 @@ type PhaseMark = { id: number; name: string; epoch: number; date: string; title:
 type PlacedPhaseMark = PhaseMark & { level: number; flipped: boolean }
 type PhaseLaneLayout = { marks: PlacedPhaseMark[]; levels: number }
 
-// Le fasi che hanno la data richiesta (pianificata o effettiva), nell'ordine
-// delle fasi. Il tooltip riporta sempre entrambe le date, per confrontarle.
-function phaseMarks(phases: Phase[], field: 'planned_date' | 'actual_date'): PhaseMark[] {
+// Le fasi che hanno la data richiesta (originale, pianificata o effettiva),
+// nell'ordine delle fasi. Il tooltip le riporta sempre tutte, per confrontarle.
+function phaseMarks(phases: Phase[], field: 'original_date' | 'planned_date' | 'actual_date'): PhaseMark[] {
   return phases.flatMap((phase) => {
     const epoch = dateStrToEpochDays(phase[field])
     if (epoch === null) return []
-    const title = `${phase.name}: pianificata ${formatIsoDate(phase.planned_date) ?? '—'}, effettiva ${formatIsoDate(phase.actual_date) ?? '—'}`
+    const title = `${phase.name}: originale ${formatIsoDate(phase.original_date) ?? '—'}, pianificata ${formatIsoDate(phase.planned_date) ?? '—'}, effettiva ${formatIsoDate(phase.actual_date) ?? '—'}`
     return [{ id: phase.id, name: phase.name, epoch, date: formatEpochDaysAsDate(epoch), title }]
   })
 }
@@ -228,6 +232,8 @@ type Row = {
   startEpoch: number | null
   endEpoch: number | null
   releaseEpoch: number | null
+  // Date originali (baseline): vuoto se non sono mostrate.
+  originalPhases: PhaseMark[]
   plannedPhases: PhaseMark[]
   actualPhases: PhaseMark[]
 }
@@ -2557,6 +2563,42 @@ export function OverviewDashboardPage() {
     onError: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
   })
 
+  // Date originali delle fasi (baseline): mostrate a richiesta, scelta
+  // ricordata in questo browser.
+  const [showBaseline, setShowBaseline] = useState(() => {
+    try {
+      return localStorage.getItem(SHOW_BASELINE_STORAGE_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggleBaseline = (show: boolean) => {
+    setShowBaseline(show)
+    try {
+      localStorage.setItem(SHOW_BASELINE_STORAGE_KEY, show ? '1' : '0')
+    } catch {
+      // solo una comodita' per-browser
+    }
+  }
+
+  // Increment rilasciati nascosti dal Gantt: attivo finche' non lo si spegne,
+  // scelta ricordata in questo browser.
+  const [hideReleased, setHideReleased] = useState(() => {
+    try {
+      return localStorage.getItem(HIDE_RELEASED_STORAGE_KEY) !== '0'
+    } catch {
+      return true
+    }
+  })
+  const toggleHideReleased = (hide: boolean) => {
+    setHideReleased(hide)
+    try {
+      localStorage.setItem(HIDE_RELEASED_STORAGE_KEY, hide ? '1' : '0')
+    } catch {
+      // solo una comodita' per-browser
+    }
+  }
+
   // Fasi di ogni increment: stessa query (e cache) della card Fasi increment.
   const phaseQueries = useQueries({
     queries: (projects ?? []).map((p) => ({
@@ -2595,6 +2637,7 @@ export function OverviewDashboardPage() {
       startEpoch: dateStrToEpochDays(project.start_date),
       endEpoch: dateStrToEpochDays(project.planned_finish_date),
       releaseEpoch: dateStrToEpochDays(project.release_date),
+      originalPhases: showBaseline ? phaseMarks(phases, 'original_date') : [],
       plannedPhases: phaseMarks(phases, 'planned_date'),
       actualPhases: phaseMarks(phases, 'actual_date'),
     }
@@ -2602,9 +2645,15 @@ export function OverviewDashboardPage() {
 
   // Anche le date delle fasi e del rilascio allargano l'asse: possono cadere
   // prima dell'inizio o dopo il Planned finish dell'increment.
-  const allEpochs = rows
-    .flatMap((r) => [r.startEpoch, r.endEpoch, r.releaseEpoch, ...[...r.plannedPhases, ...r.actualPhases].map((m) => m.epoch)])
+  const visibleRows = hideReleased ? rows.filter((r) => !r.project.release_date) : rows
+  const releasedCount = rows.filter((r) => r.project.release_date).length
+  // L'asse si adatta alle righe visibili; se non ne resta nessuna con date,
+  // a tutte (cosi' i comandi del Gantt restano raggiungibili).
+  const epochsOf = (list: Row[]) => list
+    .flatMap((r) => [r.startEpoch, r.endEpoch, r.releaseEpoch, ...[...r.originalPhases, ...r.plannedPhases, ...r.actualPhases].map((m) => m.epoch)])
     .filter((e): e is number => e !== null)
+  const visibleEpochs = epochsOf(visibleRows)
+  const allEpochs = visibleEpochs.length > 0 ? visibleEpochs : epochsOf(rows)
 
   if (allEpochs.length === 0) {
     return (
@@ -2635,16 +2684,20 @@ export function OverviewDashboardPage() {
   const monthTicks = buildMonthTicks(domainMin, domainMax)
   const todayEpoch = toEpochDays(new Date())
 
-  const sortedRows = sortGanttRows(rows, ganttSort)
+  const sortedRows = sortGanttRows(visibleRows, ganttSort)
   const isManual = ganttSort.key === 'manual'
   // Sposta una riga di una posizione e salva l'ordine completo: la prima
   // volta fissa anche la posizione di tutte le altre righe, cosi' da li' in
   // poi l'ordine manuale non dipende piu' dalle date.
   const moveRow = (index: number, delta: -1 | 1) => {
-    const ids = sortedRows.map((r) => r.project.id)
     const target = index + delta
-    if (target < 0 || target >= ids.length) return
-    ;[ids[index], ids[target]] = [ids[target], ids[index]]
+    if (target < 0 || target >= sortedRows.length) return
+    // L'ordine salvato comprende anche i rilasciati nascosti: la riga va
+    // subito prima o dopo quella visibile che scavalca.
+    const movedId = sortedRows[index].project.id
+    const ids = sortGanttRows(rows, ganttSort).map((r) => r.project.id).filter((id) => id !== movedId)
+    const targetPos = ids.indexOf(sortedRows[target].project.id)
+    ids.splice(delta === 1 ? targetPos + 1 : targetPos, 0, movedId)
     saveGanttOrder.mutate(ids)
   }
 
@@ -2680,6 +2733,12 @@ export function OverviewDashboardPage() {
             />
             In corso
           </span>
+          {showBaseline && (
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <PhaseDiamond color={COLOR_PHASE_ORIGINAL} filled={false} />
+              Fase: data originale (baseline)
+            </span>
+          )}
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <PhaseDiamond color={COLOR_PHASE_PLANNED} filled={false} />
             Fase: data pianificata
@@ -2726,6 +2785,20 @@ export function OverviewDashboardPage() {
               {ganttSort.dir === 'asc' ? '↑ Crescente' : '↓ Decrescente'}
             </button>
           )}
+          <label
+            style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}
+            title="Toglie dal Gantt gli increment con data di rilascio"
+          >
+            <input type="checkbox" checked={hideReleased} onChange={(e) => toggleHideReleased(e.target.checked)} />
+            Nascondi rilasciati{releasedCount > 0 && ` (${releasedCount})`}
+          </label>
+          <label
+            style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+            title="Aggiunge sotto ogni barra le date originali delle fasi (colonna Originale delle Fasi increment), da confrontare con quelle pianificate aggiornate"
+          >
+            <input type="checkbox" checked={showBaseline} onChange={(e) => toggleBaseline(e.target.checked)} />
+            Mostra date originali (baseline)
+          </label>
         </div>
         <div style={{ overflowX: 'auto' }}>
           <div style={{ minWidth: 720, paddingRight: 48 }}>
@@ -2753,10 +2826,11 @@ export function OverviewDashboardPage() {
               </div>
             </div>
 
-            {sortedRows.map(({ project, startEpoch, endEpoch, releaseEpoch, plannedPhases, actualPhases }, index) => {
-              // Corsie delle fasi sotto la barra: prima le pianificate, poi
-              // le effettive; a sinistra l'intestazione di ciascuna.
+            {sortedRows.map(({ project, startEpoch, endEpoch, releaseEpoch, originalPhases, plannedPhases, actualPhases }, index) => {
+              // Corsie delle fasi sotto la barra: prima le originali (se
+              // richieste), poi le pianificate e le effettive; a sinistra l'intestazione di ciascuna.
               const phaseLanes = [
+                { caption: 'Fasi originali', color: COLOR_PHASE_ORIGINAL, filled: false, marks: originalPhases },
                 { caption: 'Fasi pianificate', color: COLOR_PHASE_PLANNED, filled: false, marks: plannedPhases },
                 { caption: 'Fasi effettive', color: COLOR_PHASE_ACTUAL, filled: true, marks: actualPhases },
               ]
@@ -3018,7 +3092,13 @@ export function OverviewDashboardPage() {
               )
             })}
 
-            {sortedRows.length === 0 && <p className="muted">Nessun increment creato ancora.</p>}
+            {sortedRows.length === 0 && (
+              <p className="muted">
+                {rows.length > 0
+                  ? 'Tutti gli increment sono rilasciati: togli "Nascondi rilasciati" per vederli.'
+                  : 'Nessun increment creato ancora.'}
+              </p>
+            )}
           </div>
         </div>
       </div>

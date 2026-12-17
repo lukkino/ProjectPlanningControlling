@@ -347,7 +347,7 @@ export function PhasesCard({ projectId, currentStatus }: Props) {
                 <th title="Data pianificata che vale ora: Backlog, Gantt e presentazioni usano questa. Ogni cambio resta nello storico.">
                   Aggiornata
                 </th>
-                <th>Effettiva</th>
+                <th title="Data in cui la fase è avvenuta. Su Release to Market segna l'increment come rilasciato in quella data">Effettiva</th>
                 <th title="Giorni di calendario tra l'originale e la data che vale ora (effettiva, se no aggiornata)">Scost.</th>
                 {milestones.length > 0 && (
                   <th title="Activity Jira con la label Milestone: collegata alla fase, nel Gantt del Backlog sta sulla sua data">

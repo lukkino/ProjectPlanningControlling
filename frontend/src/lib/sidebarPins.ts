@@ -74,3 +74,29 @@ export function useSidebarIncrementOrder(): [SidebarIncrementOrder, (order: Side
   }
   return [order, setOrder]
 }
+
+// Increment rilasciati nascosti dalla sidebar (opzione della pagina elenco
+// Increment, ricordata in questo browser): restano nell'elenco generale e
+// in sidebar solo se aperti.
+const HIDE_RELEASED_STORAGE_KEY = 'sidebar-hide-released'
+
+function readHideReleased(): boolean {
+  try {
+    return localStorage.getItem(HIDE_RELEASED_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function useSidebarHideReleased(): [boolean, (hide: boolean) => void] {
+  const hide = useSyncExternalStore(subscribeOrder, readHideReleased)
+  const setHide = (next: boolean) => {
+    try {
+      localStorage.setItem(HIDE_RELEASED_STORAGE_KEY, next ? '1' : '0')
+    } catch {
+      // solo una comodita' per-browser
+    }
+    window.dispatchEvent(new Event(ORDER_EVENT))
+  }
+  return [hide, setHide]
+}

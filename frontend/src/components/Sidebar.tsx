@@ -2,12 +2,12 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, NavLink, useMatch } from 'react-router-dom'
 import { api } from '../api/client'
-import { sidebarItems, useSidebarIncrementOrder } from '../lib/sidebarPins'
+import { sidebarItems, useSidebarHideReleased, useSidebarIncrementOrder } from '../lib/sidebarPins'
 import { APP_VERSION } from '../lib/version'
 import { IncrementFormModal } from './IncrementFormModal'
 import { ProjectFormModal } from './ProjectFormModal'
 
-export function Sidebar() {
+export function Sidebar({ onCollapse }: { onCollapse: () => void }) {
   const [showNewProgetto, setShowNewProgetto] = useState(false)
   const [showNewIncrement, setShowNewIncrement] = useState(false)
   const { data: projects } = useQuery({ queryKey: ['projects'], queryFn: api.projects.list })
@@ -18,7 +18,13 @@ export function Sidebar() {
   const progettoMatch = useMatch('/increments/:incrementId')
   const incrementMatch = useMatch('/projects/:projectId/*')
   const shownProgetti = sidebarItems(progetti, Number(progettoMatch?.params.incrementId) || null)
-  const shownIncrements = sidebarItems(projects, Number(incrementMatch?.params.projectId) || null)
+  const activeIncrementId = Number(incrementMatch?.params.projectId) || null
+  // Rilasciati nascosti (opzione della pagina elenco Increment), tranne quello aperto.
+  const [hideReleased] = useSidebarHideReleased()
+  const sidebarProjects = hideReleased
+    ? projects?.filter((p) => !p.release_date || p.id === activeIncrementId)
+    : projects
+  const shownIncrements = sidebarItems(sidebarProjects, activeIncrementId)
   // Ordine scelto nella pagina elenco Increment: per codice, dal piu' basso in alto.
   const [incrementOrder] = useSidebarIncrementOrder()
   if (incrementOrder === 'code') shownIncrements.shown.sort((a, b) => a.code.localeCompare(b.code))
@@ -31,6 +37,15 @@ export function Sidebar() {
 
   return (
     <aside className="sidebar">
+      <button
+        type="button"
+        className="sidebar-toggle sidebar-toggle--close"
+        onClick={onCollapse}
+        title="Chiudi la barra laterale per liberare spazio"
+        aria-label="Chiudi la barra laterale"
+      >
+        «
+      </button>
       <img className="sidebar-logo" src="/logo_Inpeco.png" alt="Inpeco" />
       <div className="sidebar-brand">
         <img src="/favicon.svg" alt="" width={28} height={28} />

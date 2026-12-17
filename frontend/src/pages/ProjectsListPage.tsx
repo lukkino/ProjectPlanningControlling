@@ -6,7 +6,7 @@ import { ProjectFormModal } from '../components/ProjectFormModal'
 import { api } from '../api/client'
 import type { Project } from '../api/types'
 import { formatIsoDate } from '../lib/dates'
-import { SIDEBAR_RECENT_COUNT, usePinMutation, useSidebarIncrementOrder } from '../lib/sidebarPins'
+import { SIDEBAR_RECENT_COUNT, usePinMutation, useSidebarHideReleased, useSidebarIncrementOrder } from '../lib/sidebarPins'
 import type { SidebarIncrementOrder } from '../lib/sidebarPins'
 
 type StateFilter = 'all' | 'open' | 'current' | 'released'
@@ -22,6 +22,7 @@ export function ProjectsListPage() {
   const { data: projects, isLoading } = useQuery({ queryKey: ['projects'], queryFn: api.projects.list })
   const pin = usePinMutation('projects')
   const [sidebarOrder, setSidebarOrder] = useSidebarIncrementOrder()
+  const [hideReleased, setHideReleased] = useSidebarHideReleased()
 
   const query = search.trim().toLowerCase()
   const rows = (projects ?? [])
@@ -78,6 +79,13 @@ export function ProjectsListPage() {
             <option value="recent">📌 per codice / modificati più di recente in alto</option>
             <option value="code">Per codice increment, dal più basso in alto</option>
           </select>
+        </label>
+        <label
+          style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}
+          title="Gli increment rilasciati (✓) non compaiono nella sidebar, anche se fissati con 📌, tranne quando sono aperti. Restano in questo elenco."
+        >
+          <input type="checkbox" checked={hideReleased} onChange={(e) => setHideReleased(e.target.checked)} />
+          Nascondi i rilasciati dalla sidebar
         </label>
       </div>
 

@@ -72,6 +72,21 @@ def _fill_planned_from_original(phase: models.Phase, previous_original=None) -> 
         phase.planned_date = phase.original_date
 
 
+def _sync_release_date(phase: models.Phase, previous_actual) -> None:
+    """La data Effettiva di Release to Market segna l'increment come
+    rilasciato (e non piu' "in corso"); toglierla annulla il rilascio, se
+    veniva da li'. Solo quando la data cambia: un rilascio corretto o
+    annullato a mano dall'increment resta com'e'."""
+    if _normalize(phase.name) != _normalize(RELEASE_TO_MARKET_PHASE_NAME) or phase.actual_date == previous_actual:
+        return
+    project = phase.project
+    if phase.actual_date is not None:
+        project.release_date = phase.actual_date
+        project.is_current = False
+    elif project.release_date == previous_actual:
+        project.release_date = None
+
+
 def sync_all_phase_dates(db: Session) -> None:
     """All'avvio: le fasi con la sola data Originale prendono anche
     l'Aggiornata, poi le date di ogni increment si riallineano alle fasi
@@ -326,6 +341,7 @@ def update_phase(phase_id: int, payload: schemas.PhaseUpdate, db: Session = Depe
     planned_changed = "planned_date" in data
     new_planned = data.pop("planned_date", None)
     previous_original = phase.original_date
+    previous_actual = phase.actual_date
     # Fase rinominata: se era lo Stato increment, lo stato segue il nuovo nome.
     new_name = data.get("name")
     if new_name and phase.project.status == phase.name:
@@ -336,6 +352,7 @@ def update_phase(phase_id: int, payload: schemas.PhaseUpdate, db: Session = Depe
         _set_phase_planned_date(phase, new_planned)
     else:
         _fill_planned_from_original(phase, previous_original)
+    _sync_release_date(phase, previous_actual)
     # Le milestone collegate seguono la fase (vedi models.align_milestone).
     for item in db.query(models.BacklogItem).filter(models.BacklogItem.milestone_phase_id == phase.id):
         models.align_milestone(item, phase)
