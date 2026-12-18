@@ -14,7 +14,7 @@ from app.database import (
     run_lightweight_migrations,
     seed_hours_costs,
 )
-from app.routers import app_info, backlog, change_order, complaints, dashboard, dashboard_snapshots, documents, forecasting, increment_components, increments, project_budget, projects, releases, review_folder, scenarios, settings, snapshots, suggestions, team, tools_certifications, tools_bugs, tools_commercial_coding, tools_cve, tools_enhancements, tools_purchase_requisitions, tools_shipping, users
+from app.routers import app_info, backlog, change_order, complaints, dashboard, dashboard_snapshots, documents, forecasting, increment_components, increments, project_budget, projects, releases, review_folder, scenarios, settings, snapshots, suggestions, team, tools_certifications, tools_bugs, tools_commercial_coding, tools_cve, tools_enhancements, tools_purchase_requisitions, tools_shipping, tools_timesheets, users
 
 # MVP: create tables directly from the models on startup instead of a
 # migration tool (Alembic can be introduced later if the schema needs to
@@ -69,6 +69,7 @@ app.include_router(tools_bugs.router)
 app.include_router(tools_commercial_coding.router)
 app.include_router(tools_enhancements.router)
 app.include_router(tools_purchase_requisitions.router)
+app.include_router(tools_timesheets.router)
 app.include_router(team.router)
 app.include_router(app_info.router)
 app.include_router(users.router)

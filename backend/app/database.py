@@ -171,7 +171,7 @@ def run_lightweight_migrations() -> None:
         if "ttp_review_path" not in settings_columns:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE user_settings ADD COLUMN ttp_review_path TEXT"))
-        for column, ddl in (("enh_list_url", "TEXT"), ("enh_jira_field", "VARCHAR(128)"), ("cve_jql", "TEXT"), ("bug_jql", "TEXT")):
+        for column, ddl in (("enh_list_url", "TEXT"), ("enh_jira_field", "VARCHAR(128)"), ("cve_jql", "TEXT"), ("bug_jql", "TEXT"), ("timesheet_test_mode", "BOOLEAN"), ("timesheet_test_users", "TEXT")):
             if column not in settings_columns:
                 with engine.begin() as conn:
                     conn.execute(text(f"ALTER TABLE user_settings ADD COLUMN {column} {ddl}"))

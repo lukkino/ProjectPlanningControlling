@@ -36,10 +36,11 @@ import { CommercialCodingPage } from './pages/tools/CommercialCodingPage'
 import { EnhancementsPage } from './pages/tools/EnhancementsPage'
 import { PurchaseRequisitionsPage } from './pages/tools/PurchaseRequisitionsPage'
 import { ShippingToolPage } from './pages/tools/ShippingToolPage'
+import { TimesheetsPage } from './pages/tools/TimesheetsPage'
 import { WelcomePage } from './pages/WelcomePage'
 import { WorkloadPage } from './pages/WorkloadPage'
 
-const WIDE_PAGE_SUFFIXES = ['/backlog', '/forecasting', '/montecarlo', '/documents', '/projects-dashboard', '/dashboard', '/tools/complaints', '/tools/complaints/kpi', '/tools/complaints/disallineamenti', '/releases', '/tools/spedizioni', '/tools/certificazioni', '/tools/cve', '/tools/bugs', '/tools/commercial-coding', '/tools/enhancements', '/tools/rda', '/tools/capacity-planner', '/workload']
+const WIDE_PAGE_SUFFIXES = ['/backlog', '/forecasting', '/montecarlo', '/documents', '/projects-dashboard', '/dashboard', '/tools/complaints', '/tools/complaints/kpi', '/tools/complaints/disallineamenti', '/releases', '/tools/spedizioni', '/tools/certificazioni', '/tools/cve', '/tools/bugs', '/tools/commercial-coding', '/tools/enhancements', '/tools/rda', '/tools/capacity-planner', '/tools/timesheet', '/workload']
 
 export default function App() {
   const location = useLocation()
@@ -130,6 +131,7 @@ export default function App() {
           <Route path="/tools/enhancements" element={<EnhancementsPage />} />
           <Route path="/tools/rda" element={<PurchaseRequisitionsPage />} />
           <Route path="/tools/capacity-planner" element={<CapacityPlannerPage />} />
+          <Route path="/tools/timesheet" element={<TimesheetsPage />} />
           <Route path="/increments/:incrementId" element={<IncrementDetailPage />}>
             <Route index element={<IncrementSummaryPage />} />
             <Route path="project" element={<IncrementWrikePage />} />

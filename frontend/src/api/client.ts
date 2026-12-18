@@ -25,6 +25,9 @@ import type {
   DashboardMetrics,
   CertificationSyncResult,
   BugIssue,
+  TimesheetSettings,
+  TimesheetStatusResult,
+  TimesheetWeek,
   CveIssue,
   CveSettings,
   CveSyncResult,
@@ -769,6 +772,13 @@ export const api = {
       updateSettings: (data: CveSettings) => put<CveSettings>('/tools/bugs/settings', data),
       sync: () => post<CveSyncResult>('/tools/bugs/sync'),
       syncProgress: () => request<SyncProgress>('/tools/bugs/sync/progress'),
+    },
+    timesheets: {
+      week: (week: string) => request<TimesheetWeek>(`/tools/timesheets?week=${week}`),
+      getSettings: () => request<TimesheetSettings>('/tools/timesheets/settings'),
+      updateSettings: (data: TimesheetSettings) => put<TimesheetSettings>('/tools/timesheets/settings', data),
+      setStatus: (week: string, timesheetIds: string[], status: 'Approved' | 'Rejected' | 'Pending') =>
+        post<TimesheetStatusResult[]>(`/tools/timesheets/status?week=${week}`, { timesheet_ids: timesheetIds, status }),
     },
     commercialCoding: {
       list: () => request<CommercialCodingTicket[]>('/tools/commercial-coding'),

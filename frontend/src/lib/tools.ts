@@ -31,6 +31,13 @@ export const TOOLS: ToolInfo[] = [
       'I bug Jira di PTBSYS da una JQL modificabile: stato, severity, component, fix version e assignee, filtrabili (CVE nascoste di default) e sincronizzati con un clic.',
   },
   {
+    path: '/tools/timesheet',
+    icon: '🕒',
+    name: 'Timesheet',
+    description:
+      'I timesheet Wrike della settimana delle persone con ore sui tuoi progetti: ore per giorno e attività, stato e approvazione o rifiuto direttamente su Wrike (con modalità test).',
+  },
+  {
     path: '/tools/capacity-planner',
     icon: '🧮',
     name: 'Capacity Planner',

@@ -1586,6 +1586,11 @@ class UserSettings(Base):
     # Dashboard: presentazione mensile "Project Review TTP" da aggiornare
     # (percorso del file; si parte dalla versione piu' recente nella cartella).
     ttp_review_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Tool Timesheet: modalita' test (None = attiva) in cui si possono
+    # approvare/respingere solo i timesheet delle persone elencate (JSON
+    # [id utente Wrike]).
+    timesheet_test_mode: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    timesheet_test_users: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class PurchaseRequisition(Base):

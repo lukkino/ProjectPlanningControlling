@@ -1471,3 +1471,53 @@ export type ChangeOrderDetails = {
   targets: CoTargetRow[]
   reviews: CoReviewRow[]
 }
+
+// Tool Timesheet (routers/tools_timesheets.py).
+export type TimesheetStatus = 'NotSubmitted' | 'Pending' | 'Approved' | 'Rejected'
+
+export interface TimesheetRow {
+  task_id: string
+  title: string
+  project: string | null
+  permalink: string | null
+  days: Record<string, number>
+  total: number
+}
+
+export interface TimesheetPerson {
+  user_id: string
+  name: string
+  timesheet_id: string | null
+  status: TimesheetStatus | null
+  submitted_at: string | null
+  approved_at: string | null
+  approver: string | null
+  my_hours: number
+  total_hours: number
+  rows: TimesheetRow[]
+  can_change: boolean
+  is_test_user: boolean
+}
+
+export interface TimesheetWeek {
+  week_start: string
+  week_end: string
+  me_id: string
+  me_name: string
+  projects: string[]
+  people: TimesheetPerson[]
+  test_mode: boolean
+  test_user_ids: string[]
+}
+
+export interface TimesheetSettings {
+  test_mode: boolean
+  test_user_ids: string[]
+}
+
+export interface TimesheetStatusResult {
+  timesheet_id: string
+  ok: boolean
+  status: string | null
+  message: string | null
+}
